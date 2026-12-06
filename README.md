@@ -23,7 +23,7 @@ ExpenseCat is a command-line expense tracker with a terminal user interface (TUI
 ## Installation
 
 ### Prerequisites
-- Go 1.25+
+- Go 1.27+
 
 ### Build from source
 ```
