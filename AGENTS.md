@@ -5,7 +5,7 @@ This document provides guidance for agentic coding agents working in this reposi
 ## Project Overview
 
 - **Module**: `expensecat`
-- **Language**: Go 1.25.0
+- **Language**: Go 1.27.0
 - **Type**: Expense tracking/CLI application
 - **Entry Point**: `main.go`
 
