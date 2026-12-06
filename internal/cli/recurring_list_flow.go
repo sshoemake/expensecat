@@ -3,6 +3,7 @@ package cli
 import (
 	"expensecat/internal/storage"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +22,6 @@ type RecurringField int
 const (
 	FieldName RecurringField = iota
 	FieldCategory
-	FieldScheduleType
 	FieldMonths
 	FieldEnabled
 )
@@ -103,19 +103,27 @@ func (m RecurringListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.cursor--
 				}
 			case RecurringAdd, RecurringEdit:
-				if m.field == FieldCategory && m.categoryCursor > 0 {
-					m.categoryCursor--
+				if m.field == FieldCategory {
+					if m.categoryCursor > 0 {
+						m.categoryCursor--
+					}
+				} else if msg.Type == tea.KeyRunes {
+					m.inputValue += msg.String()
 				}
 			}
 		case "down", "j":
 			switch m.mode {
 			case RecurringView:
-				if m.cursor < len(m.payments) {
+				if m.cursor < len(m.payments)-1 {
 					m.cursor++
 				}
 			case RecurringAdd, RecurringEdit:
-				if m.field == FieldCategory && m.categoryCursor < len(m.categories)-1 {
-					m.categoryCursor++
+				if m.field == FieldCategory {
+					if m.categoryCursor < len(m.categories)-1 {
+						m.categoryCursor++
+					}
+				} else if msg.Type == tea.KeyRunes {
+					m.inputValue += msg.String()
 				}
 			}
 		case "enter":
@@ -125,6 +133,7 @@ func (m RecurringListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.mode = RecurringEdit
 					m.editIndex = m.cursor
 					m.editing = m.payments[m.cursor]
+					m.editing.Normalize()
 					m.field = FieldName
 					m.inputValue = m.editing.Name
 					m.setCategoryCursor()
@@ -178,7 +187,9 @@ func (m RecurringListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.mode = RecurringAdd
 					m.editing = storage.RecurringExpense{
 						StartDate:   time.Now(),
-						Interval:    "monthly",
+						Interval:    storage.IntervalMonthly,
+						Months:      storage.AllMonths(),
+						Enabled:     true,
 						Occurrences: 12,
 					}
 					m.inputValue = ""
@@ -189,6 +200,7 @@ func (m RecurringListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.mode = RecurringEdit
 						m.editIndex = m.cursor
 						m.editing = m.payments[m.cursor]
+						m.editing.Normalize()
 						m.field = FieldName
 						m.inputValue = m.editing.Name
 						m.setCategoryCursor()
@@ -227,21 +239,34 @@ func (m *RecurringListModel) handleFieldInput() {
 			m.inputValue = ""
 		}
 	case FieldCategory:
-		m.editing.Category = m.categories[m.categoryCursor]
-		m.field = FieldScheduleType
-		m.inputValue = m.editing.Interval
-	case FieldScheduleType:
-		if m.inputValue == "daily" || m.inputValue == "weekly" || m.inputValue == "monthly" || m.inputValue == "yearly" {
-			m.editing.Interval = m.inputValue
-			m.field = FieldEnabled
-			if m.editing.Occurrences > 0 {
-				m.inputValue = "y"
-			} else {
-				m.inputValue = "n"
-			}
+		if len(m.categories) == 0 {
+			m.errorMsg = "add a category before creating a recurring expense"
+			return
 		}
+		m.editing.Category = m.categories[m.categoryCursor]
+		m.field = FieldMonths
+		if m.mode == RecurringAdd {
+			// Blank means all months, which keeps the field easy to replace.
+			m.inputValue = ""
+		} else {
+			m.inputValue = monthsToInput(m.editing.Months)
+		}
+	case FieldMonths:
+		months, err := parseMonthsInput(m.inputValue)
+		if err != nil {
+			m.errorMsg = err.Error()
+			return
+		}
+		m.editing.Months = months
+		m.editing.Interval = storage.IntervalMonthly
+		m.field = FieldEnabled
+		m.inputValue = ""
 	case FieldEnabled:
-		if m.inputValue == "y" || m.inputValue == "Y" {
+		// A blank answer keeps the current state; anything else is read as y/n.
+		if value := strings.TrimSpace(strings.ToLower(m.inputValue)); value != "" {
+			m.editing.Enabled = strings.HasPrefix(value, "y")
+		}
+		if m.editing.Enabled {
 			m.editing.Occurrences = 12
 		} else {
 			m.editing.Occurrences = 0
@@ -251,26 +276,27 @@ func (m *RecurringListModel) handleFieldInput() {
 }
 
 func (m *RecurringListModel) savePayment() {
+	m.editing.Interval = storage.IntervalMonthly
+	m.editing.Normalize()
+
 	var err error
+	var successMsg string
 	switch m.mode {
 	case RecurringAdd:
 		err = m.store.AddRecurringExpense(m.editing)
-		if err == nil {
-			m.successMsg = "Payment added successfully"
-		}
+		successMsg = "Payment added successfully"
 	case RecurringEdit:
 		err = m.store.UpdateRecurringExpense(m.editing.ID, m.editing, false)
-		if err == nil {
-			m.successMsg = "Payment updated successfully"
-		}
+		successMsg = "Payment updated successfully"
 	}
 
 	if err != nil {
 		m.errorMsg = err.Error()
-	} else {
-		m.loadPayments()
+		return
 	}
 
+	m.successMsg = successMsg
+	m.loadPayments()
 	m.inputValue = ""
 	m.field = FieldName
 	m.editIndex = -1
@@ -295,18 +321,71 @@ func monthsToString(months []int) string {
 	return strings.Join(strs, ",")
 }
 
-func stringToMonths(s string) []int {
+// monthsLabel renders a month list for display, using "All" for a full year.
+func monthsLabel(months []int) string {
+	normalized := storage.NormalizeMonths(months)
+	if len(normalized) == 12 {
+		return "All"
+	}
+	if len(normalized) == 0 {
+		return "None"
+	}
+	return monthsToString(normalized)
+}
+
+// monthsToInput renders a month list for the edit field, using numbers.
+func monthsToInput(months []int) string {
+	normalized := storage.NormalizeMonths(months)
+	if len(normalized) == 12 {
+		return "all"
+	}
+	parts := make([]string, len(normalized))
+	for i, m := range normalized {
+		parts[i] = strconv.Itoa(m)
+	}
+	return strings.Join(parts, ",")
+}
+
+// parseMonthsInput accepts "all", a blank value, or a comma-separated list of
+// month numbers (1-12) and/or names (Jan, January, ...).
+func parseMonthsInput(s string) ([]int, error) {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.EqualFold(s, "all") {
+		return storage.AllMonths(), nil
+	}
+
 	var months []int
-	parts := strings.Split(s, ",")
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, fmt.Errorf("invalid month list: empty entry")
 		}
-		m := monthToNumber(p)
-		if m >= 1 && m <= 12 {
-			months = append(months, m)
+		month, err := parseMonth(part)
+		if err != nil {
+			return nil, err
 		}
+		months = append(months, month)
+	}
+	return storage.NormalizeMonths(months), nil
+}
+
+func parseMonth(s string) (int, error) {
+	if n, err := strconv.Atoi(s); err == nil {
+		if n < 1 || n > 12 {
+			return 0, fmt.Errorf("invalid month %q: must be 1-12 or Jan-Dec", s)
+		}
+		return n, nil
+	}
+	if m := monthToNumber(s); m >= 1 && m <= 12 {
+		return m, nil
+	}
+	return 0, fmt.Errorf("invalid month %q: must be 1-12 or Jan-Dec", s)
+}
+
+func stringToMonths(s string) []int {
+	months, err := parseMonthsInput(s)
+	if err != nil {
+		return nil
 	}
 	return months
 }
@@ -395,16 +474,16 @@ func (m RecurringListModel) renderForm(s *strings.Builder, action string) {
 		fmt.Fprintf(s, "  Category: %s\n", m.editing.Category)
 	}
 
-	if m.field == FieldScheduleType {
-		fmt.Fprintf(s, "\n> Interval (daily/weekly/monthly/yearly): %s_\n", m.inputValue)
+	if m.field == FieldMonths {
+		fmt.Fprintf(s, "\n> Months (1-12 or Jan-Dec, 'all'): %s_\n", m.inputValue)
 	} else {
-		fmt.Fprintf(s, "\n  Interval: %s\n", m.editing.Interval)
+		fmt.Fprintf(s, "\n  Months: %s\n", monthsLabel(m.editing.Months))
 	}
 
 	if m.field == FieldEnabled {
-		fmt.Fprintf(s, "\n> Enable (y/n): %s_\n", m.inputValue)
-	} else if m.field != FieldName && m.field != FieldCategory && m.field != FieldScheduleType {
-		fmt.Fprintf(s, "\n  Occurrences: %d\n", m.editing.Occurrences)
+		fmt.Fprintf(s, "\n> Enabled (y/n, currently %s): %s_\n", yesNo(m.editing.Enabled), m.inputValue)
+	} else {
+		fmt.Fprintf(s, "\n  Enabled: %s\n", yesNo(m.editing.Enabled))
 	}
 
 	s.WriteString("\nEnter Continue     Esc Cancel\n")
@@ -416,7 +495,7 @@ func (m RecurringListModel) renderList(s *strings.Builder) {
 	if len(m.payments) == 0 {
 		s.WriteString("  (no recurring payments defined)\n")
 	} else {
-		s.WriteString("  Name                   Category        Interval    Occurrences\n")
+		s.WriteString("  Name                   Category        Months              Enabled\n")
 		s.WriteString("  ───────────────────────────────────────────────────────────────\n")
 
 		for i, p := range m.payments {
@@ -424,12 +503,9 @@ func (m RecurringListModel) renderList(s *strings.Builder) {
 			if m.cursor == i {
 				cursor = "> "
 			}
-			occurrences := p.Occurrences
-			if occurrences == 0 {
-				occurrences = 0
-			}
-			fmt.Fprintf(s, "%s%-22s %-15s %-12s %d\n",
-				cursor, truncate(p.Name, 22), truncate(p.Category, 15), truncate(p.Interval, 12), occurrences)
+			p.Normalize()
+			fmt.Fprintf(s, "%s%-22s %-15s %-19s %s\n",
+				cursor, truncate(p.Name, 22), truncate(p.Category, 15), truncate(monthsLabel(p.Months), 19), yesNo(p.Enabled))
 		}
 	}
 

@@ -229,6 +229,16 @@ func (m *ExpenseListModel) updateBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd)
 			}
 			m.page++
 		}
+	case "home":
+		if len(m.filteredExpenses) > 0 {
+			m.cursor = 0
+			m.page = 0
+		}
+	case "end":
+		if len(m.filteredExpenses) > 0 {
+			m.cursor = len(m.filteredExpenses) - 1
+			m.page = m.totalPages() - 1
+		}
 	}
 	return m, nil
 }
@@ -492,7 +502,7 @@ func (m ExpenseListModel) viewBrowse() string {
 	s.WriteString("\n─────────────────────────────\n")
 	s.WriteString("/ Search   c Category   d Dates\n")
 	s.WriteString("e Edit     x Delete     ←→ Page\n")
-	s.WriteString("esc Back   q Quit\n")
+	s.WriteString("Home First End Last      esc Back   q Quit\n")
 
 	return s.String()
 }

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -1546,6 +1547,7 @@ func TestExpense_Validate_AdditionalCases(t *testing.T) {
 }
 
 func TestRecurringExpense_Validate(t *testing.T) {
+	now := time.Now()
 	tests := []struct {
 		name    string
 		expense RecurringExpense
@@ -1554,58 +1556,64 @@ func TestRecurringExpense_Validate(t *testing.T) {
 		{
 			name: "valid recurring",
 			expense: RecurringExpense{
-				Name:        "Netflix",
-				Category:    "Entertainment",
-				Amount:      15.99,
-				Interval:    "monthly",
-				Occurrences: 12,
-				StartDate:   time.Now(),
+				Name:      "Netflix",
+				Category:  "Entertainment",
+				Amount:    15.99,
+				Enabled:   true,
+				Months:    AllMonths(),
+				StartDate: now,
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid specific months",
+			expense: RecurringExpense{
+				Name:      "Quarterly bill",
+				Category:  "Utilities",
+				Enabled:   true,
+				Months:    []int{3, 6, 9, 12},
+				StartDate: now,
+			},
+			wantErr: false,
+		},
+		{
+			name: "empty months means all months",
+			expense: RecurringExpense{
+				Name:      "Monthly bill",
+				Category:  "Utilities",
+				Enabled:   true,
+				StartDate: now,
 			},
 			wantErr: false,
 		},
 		{
 			name:    "empty name",
-			expense: RecurringExpense{Name: "", Category: "Food", Amount: 5.00},
+			expense: RecurringExpense{Name: "", Category: "Food", Amount: 5.00, StartDate: now},
 			wantErr: true,
 		},
 		{
 			name:    "empty category",
-			expense: RecurringExpense{Name: "Test", Category: ""},
+			expense: RecurringExpense{Name: "Test", Category: "", StartDate: now},
 			wantErr: true,
 		},
 		{
-			name:    "invalid interval",
-			expense: RecurringExpense{Name: "Test", Category: "Food", Interval: "invalid"},
-			wantErr: true,
-		},
-		{
-			name:    "less than 2 occurrences",
-			expense: RecurringExpense{Name: "Test", Category: "Food", Occurrences: 1},
-			wantErr: true,
-		},
-		{
-			name:    "zero start date",
-			expense: RecurringExpense{Name: "Test", Category: "Food", StartDate: time.Time{}},
-			wantErr: true,
-		},
-		{
-			name:    "valid intervals",
-			expense: RecurringExpense{Name: "Test", Category: "Food", Interval: "daily", Occurrences: 10, StartDate: time.Now()},
+			name:    "zero start date is allowed",
+			expense: RecurringExpense{Name: "Test", Category: "Food", Months: AllMonths()},
 			wantErr: false,
 		},
 		{
-			name:    "valid weekly",
-			expense: RecurringExpense{Name: "Test", Category: "Food", Interval: "weekly", Occurrences: 10, StartDate: time.Now()},
-			wantErr: false,
+			name:    "month above range",
+			expense: RecurringExpense{Name: "Test", Category: "Food", Months: []int{13}, StartDate: now},
+			wantErr: true,
 		},
 		{
-			name:    "valid yearly",
-			expense: RecurringExpense{Name: "Test", Category: "Food", Interval: "yearly", Occurrences: 10, StartDate: time.Now()},
-			wantErr: false,
+			name:    "month below range",
+			expense: RecurringExpense{Name: "Test", Category: "Food", Months: []int{0}, StartDate: now},
+			wantErr: true,
 		},
 		{
 			name:    "with tags",
-			expense: RecurringExpense{Name: "Test", Category: "Food", Interval: "monthly", Occurrences: 10, StartDate: time.Now(), Tags: []string{"tag1"}},
+			expense: RecurringExpense{Name: "Test", Category: "Food", Months: AllMonths(), StartDate: now, Tags: []string{"tag1"}},
 			wantErr: false,
 		},
 	}
@@ -1617,5 +1625,260 @@ func TestRecurringExpense_Validate(t *testing.T) {
 				t.Errorf("RecurringExpense.Validate() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestRecurringExpense_Normalize(t *testing.T) {
+	july := time.Date(2026, time.July, 15, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name           string
+		expense        RecurringExpense
+		wantMonths     []int
+		wantEnabled    bool
+		wantOccurrence int
+	}{
+		{
+			name:           "legacy monthly becomes all months",
+			expense:        RecurringExpense{Interval: "monthly", Occurrences: 12, StartDate: july},
+			wantMonths:     AllMonths(),
+			wantEnabled:    true,
+			wantOccurrence: 12,
+		},
+		{
+			name:           "legacy yearly becomes start month",
+			expense:        RecurringExpense{Interval: "yearly", Occurrences: 12, StartDate: july},
+			wantMonths:     []int{7},
+			wantEnabled:    true,
+			wantOccurrence: 12,
+		},
+		{
+			name:           "legacy daily becomes all months",
+			expense:        RecurringExpense{Interval: "daily", Occurrences: 12, StartDate: july},
+			wantMonths:     AllMonths(),
+			wantEnabled:    true,
+			wantOccurrence: 12,
+		},
+		{
+			name:           "legacy disabled stays disabled",
+			expense:        RecurringExpense{Interval: "monthly", Occurrences: 0, StartDate: july},
+			wantMonths:     AllMonths(),
+			wantEnabled:    false,
+			wantOccurrence: 0,
+		},
+		{
+			name:           "specific months sorted and deduped",
+			expense:        RecurringExpense{Months: []int{12, 3, 6, 3, 9}, Enabled: true, StartDate: july},
+			wantMonths:     []int{3, 6, 9, 12},
+			wantEnabled:    true,
+			wantOccurrence: 12,
+		},
+		{
+			name:           "invalid months are dropped",
+			expense:        RecurringExpense{Months: []int{0, 3, 13, 6}, Enabled: true, StartDate: july},
+			wantMonths:     []int{3, 6},
+			wantEnabled:    true,
+			wantOccurrence: 12,
+		},
+		{
+			name:           "enabled record gets occurrence marker",
+			expense:        RecurringExpense{Months: []int{1}, Enabled: true, Occurrences: 0, StartDate: july},
+			wantMonths:     []int{1},
+			wantEnabled:    true,
+			wantOccurrence: 12,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.expense.Normalize()
+			if tt.expense.Interval != IntervalMonthly {
+				t.Errorf("Interval = %q, want %q", tt.expense.Interval, IntervalMonthly)
+			}
+			if tt.expense.Enabled != tt.wantEnabled {
+				t.Errorf("Enabled = %v, want %v", tt.expense.Enabled, tt.wantEnabled)
+			}
+			if tt.expense.Occurrences != tt.wantOccurrence {
+				t.Errorf("Occurrences = %d, want %d", tt.expense.Occurrences, tt.wantOccurrence)
+			}
+			if len(tt.expense.Months) != len(tt.wantMonths) {
+				t.Fatalf("Months = %v, want %v", tt.expense.Months, tt.wantMonths)
+			}
+			for i := range tt.wantMonths {
+				if tt.expense.Months[i] != tt.wantMonths[i] {
+					t.Errorf("Months = %v, want %v", tt.expense.Months, tt.wantMonths)
+					break
+				}
+			}
+		})
+	}
+}
+
+func TestRecurringExpense_IsDueIn(t *testing.T) {
+	tests := []struct {
+		name    string
+		expense RecurringExpense
+		month   int
+		wantDue bool
+	}{
+		{
+			name:    "enabled all months",
+			expense: RecurringExpense{Enabled: true, Months: AllMonths()},
+			month:   3,
+			wantDue: true,
+		},
+		{
+			name:    "disabled",
+			expense: RecurringExpense{Enabled: false, Months: AllMonths()},
+			month:   3,
+			wantDue: false,
+		},
+		{
+			name:    "specific month selected",
+			expense: RecurringExpense{Enabled: true, Months: []int{3, 6, 9, 12}},
+			month:   9,
+			wantDue: true,
+		},
+		{
+			name:    "specific month not selected",
+			expense: RecurringExpense{Enabled: true, Months: []int{3, 6, 9, 12}},
+			month:   7,
+			wantDue: false,
+		},
+		{
+			name:    "start date does not gate earlier months",
+			expense: RecurringExpense{Enabled: true, Months: []int{3, 6, 9, 12}, StartDate: time.Date(2026, time.July, 15, 0, 0, 0, 0, time.UTC)},
+			month:   3,
+			wantDue: true,
+		},
+		{
+			name:    "zero start date is allowed",
+			expense: RecurringExpense{Enabled: true, Months: AllMonths()},
+			month:   7,
+			wantDue: true,
+		},
+		{
+			name:    "legacy yearly is due in its start month",
+			expense: RecurringExpense{Interval: "yearly", Occurrences: 12, StartDate: time.Date(2026, time.July, 15, 0, 0, 0, 0, time.UTC)},
+			month:   7,
+			wantDue: true,
+		},
+		{
+			name:    "legacy yearly is not due in other months",
+			expense: RecurringExpense{Interval: "yearly", Occurrences: 12, StartDate: time.Date(2026, time.July, 15, 0, 0, 0, 0, time.UTC)},
+			month:   6,
+			wantDue: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.expense.IsDueIn(tt.month); got != tt.wantDue {
+				t.Errorf("IsDueIn(%d) = %v, want %v", tt.month, got, tt.wantDue)
+			}
+		})
+	}
+}
+
+func TestJsonStore_GetRecurringExpenses_NormalizesLegacyData(t *testing.T) {
+	tmpDir := t.TempDir()
+	legacyConfig := `{
+		"categories": ["Utilities"],
+		"currency": "usd",
+		"startDate": 1,
+		"recurringExpenses": [
+			{
+				"id": "monthly",
+				"name": "Monthly bill",
+				"category": "Utilities",
+				"startDate": "2026-04-24T10:33:53-07:00",
+				"interval": "monthly",
+				"occurrences": 12
+			},
+			{
+				"id": "yearly",
+				"name": "Annual bill",
+				"category": "Utilities",
+				"startDate": "2026-07-15T00:00:00Z",
+				"interval": "yearly",
+				"occurrences": 12
+			},
+			{
+				"id": "disabled",
+				"name": "Paused bill",
+				"category": "Utilities",
+				"startDate": "2026-01-01T00:00:00Z",
+				"interval": "monthly",
+				"occurrences": 0
+			}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(legacyConfig), 0644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	store, err := InitializeJsonStore(SystemConfig{StorageURL: tmpDir, StorageType: BackendTypeJSON})
+	if err != nil {
+		t.Fatalf("InitializeJsonStore() error = %v", err)
+	}
+	defer store.Close()
+
+	recurring, err := store.GetRecurringExpenses()
+	if err != nil {
+		t.Fatalf("GetRecurringExpenses() error = %v", err)
+	}
+	if len(recurring) != 3 {
+		t.Fatalf("len(recurring) = %d, want 3", len(recurring))
+	}
+
+	byID := make(map[string]RecurringExpense, len(recurring))
+	for _, r := range recurring {
+		byID[r.ID] = r
+	}
+
+	if got := byID["monthly"].Months; len(got) != 12 || !byID["monthly"].Enabled {
+		t.Errorf("monthly legacy record = months %v enabled %v, want all months enabled", got, byID["monthly"].Enabled)
+	}
+	if got := byID["yearly"].Months; len(got) != 1 || got[0] != 7 {
+		t.Errorf("yearly legacy record months = %v, want [7]", got)
+	}
+	if byID["disabled"].Enabled {
+		t.Error("disabled legacy record should remain disabled")
+	}
+}
+
+func TestJsonStore_AddRecurringExpense_Validates(t *testing.T) {
+	tmpDir := t.TempDir()
+	store, err := InitializeJsonStore(SystemConfig{StorageURL: tmpDir, StorageType: BackendTypeJSON})
+	if err != nil {
+		t.Fatalf("InitializeJsonStore() error = %v", err)
+	}
+	defer store.Close()
+
+	err = store.AddRecurringExpense(RecurringExpense{Name: "", Category: "Food", StartDate: time.Now()})
+	if err == nil {
+		t.Error("AddRecurringExpense() expected validation error for empty name")
+	}
+
+	err = store.AddRecurringExpense(RecurringExpense{
+		Name:      "Quarterly bill",
+		Category:  "Utilities",
+		Enabled:   true,
+		Months:    []int{3, 6, 9, 12},
+		StartDate: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("AddRecurringExpense() error = %v", err)
+	}
+
+	recurring, err := store.GetRecurringExpenses()
+	if err != nil {
+		t.Fatalf("GetRecurringExpenses() error = %v", err)
+	}
+	if len(recurring) != 1 {
+		t.Fatalf("len(recurring) = %d, want 1", len(recurring))
+	}
+	if len(recurring[0].Months) != 4 || !recurring[0].Enabled {
+		t.Errorf("stored record = months %v enabled %v, want [3 6 9 12] enabled", recurring[0].Months, recurring[0].Enabled)
 	}
 }

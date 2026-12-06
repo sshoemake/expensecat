@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -65,15 +66,80 @@ type Config struct {
 }
 
 type RecurringExpense struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Amount      float64   `json:"amount"`
-	Currency    string    `json:"currency"`
-	Tags        []string  `json:"tags"`
-	Category    string    `json:"category"`
-	StartDate   time.Time `json:"startDate"`   // date of the first occurrence
-	Interval    string    `json:"interval"`    // daily, weekly, monthly, yearly
-	Occurrences int       `json:"occurrences"` // 0 for 3000 occurrences (heuristic)
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Amount    float64   `json:"amount"`
+	Currency  string    `json:"currency"`
+	Tags      []string  `json:"tags"`
+	Category  string    `json:"category"`
+	StartDate time.Time `json:"startDate"` // date of the first occurrence
+	Months    []int     `json:"months"`    // calendar months (1-12); empty is treated as all months
+	Enabled   bool      `json:"enabled"`
+
+	// Deprecated: retained so configs written by older versions can be migrated.
+	// New records are always stored as monthly schedules with Months/Enabled.
+	Interval    string `json:"interval,omitempty"`
+	Occurrences int    `json:"occurrences,omitempty"`
+}
+
+// IntervalMonthly is the only schedule interval supported by recurring expenses.
+const IntervalMonthly = "monthly"
+
+// AllMonths returns every calendar month.
+func AllMonths() []int {
+	return []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+}
+
+// NormalizeMonths sorts a month list, removes duplicates, and drops invalid values.
+func NormalizeMonths(months []int) []int {
+	seen := make(map[int]bool, len(months))
+	normalized := make([]int, 0, len(months))
+	for _, m := range months {
+		if m < 1 || m > 12 || seen[m] {
+			continue
+		}
+		seen[m] = true
+		normalized = append(normalized, m)
+	}
+	slices.Sort(normalized)
+	return normalized
+}
+
+// Normalize converts legacy interval-based schedules into the monthly-months
+// model and keeps the deprecated compatibility fields in sync.
+func (e *RecurringExpense) Normalize() {
+	if len(e.Months) == 0 {
+		if strings.EqualFold(e.Interval, "yearly") && !e.StartDate.IsZero() {
+			e.Months = []int{int(e.StartDate.Month())}
+		} else {
+			e.Months = AllMonths()
+		}
+	} else {
+		e.Months = NormalizeMonths(e.Months)
+	}
+
+	// Legacy records used Occurrences >= 2 to mean "enabled".
+	if !e.Enabled && e.Occurrences >= 2 {
+		e.Enabled = true
+	}
+
+	e.Interval = IntervalMonthly
+	if e.Enabled {
+		if e.Occurrences < 2 {
+			e.Occurrences = 12
+		}
+	} else {
+		e.Occurrences = 0
+	}
+}
+
+// IsDueIn reports whether the recurring expense is enabled and scheduled for
+// the given calendar month. Recurring expenses repeat every year, so the year
+// is not part of the schedule; the start date is only used to migrate legacy
+// interval-based records.
+func (e RecurringExpense) IsDueIn(month int) bool {
+	e.Normalize()
+	return e.Enabled && slices.Contains(e.Months, month)
 }
 
 type BackendType string
@@ -215,6 +281,7 @@ func (e *Expense) Validate() error {
 }
 
 func (e *RecurringExpense) Validate() error {
+	e.Normalize()
 	e.Name = SanitizeString(e.Name)
 	if e.Name == "" {
 		return fmt.Errorf("recurring expense 'name' cannot be empty")
@@ -232,20 +299,13 @@ func (e *RecurringExpense) Validate() error {
 		}
 		e.Tags = cleanedTags
 	}
-	if e.Occurrences < 2 {
-		return fmt.Errorf("at least 2 occurences required to recur")
+	if len(e.Months) == 0 {
+		return fmt.Errorf("at least one month must be selected")
 	}
-	if e.StartDate.IsZero() {
-		return fmt.Errorf("start date for recurring expense must be specified")
-	}
-	validIntervals := map[string]bool{
-		"daily":   true,
-		"weekly":  true,
-		"monthly": true,
-		"yearly":  true,
-	}
-	if !validIntervals[e.Interval] {
-		return fmt.Errorf("invalid interval: '%s'. Must be one of 'daily', 'weekly', 'monthly', or 'yearly'", e.Interval)
+	for _, month := range e.Months {
+		if month < 1 || month > 12 {
+			return fmt.Errorf("invalid month %d: must be between 1 and 12", month)
+		}
 	}
 	return nil
 }
