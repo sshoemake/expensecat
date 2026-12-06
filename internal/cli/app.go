@@ -71,6 +71,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.importModel = NewImportModel(m.store, m.basePath)
 		case ScreenReport:
 			m.reportModel = NewReportModel(m.store)
+			m.reportModel.executeReport()
 		case ScreenSettings:
 			m.settingsModel = NewSettingsModel(m.store)
 		case ScreenExclusionList:

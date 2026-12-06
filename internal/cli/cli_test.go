@@ -1027,6 +1027,34 @@ func TestAppModel_Update_NavigationMsg_Report(t *testing.T) {
 	}
 }
 
+func TestAppModel_ReportScreen_LoadsInitialData(t *testing.T) {
+	previousMonth := time.Now().AddDate(0, -1, 0)
+	store := &mockStoreWithExpenses{
+		expenses: []storage.Expense{
+			{ID: "1", Name: "Coffee", Category: "Food", Amount: 42.50, Date: previousMonth},
+		},
+	}
+	model := NewAppModel(store)
+
+	newModel, _ := model.Update(NavigationMsg{Destination: ScreenReport})
+	appModel := newModel.(AppModel)
+
+	if len(appModel.reportModel.results) == 0 {
+		t.Fatal("report results should load as soon as the report screen opens")
+	}
+	if appModel.reportModel.total != 42.50 {
+		t.Errorf("report total = %.2f, want 42.50", appModel.reportModel.total)
+	}
+
+	view := appModel.View()
+	if !strings.Contains(view, "Food") {
+		t.Error("report view should show category totals on the first render")
+	}
+	if !strings.Contains(view, "42.50") {
+		t.Error("report view should show the calculated total on the first render")
+	}
+}
+
 func TestAppModel_Update_KeyMsg_MainMenu(t *testing.T) {
 	store := &mockStoreForCLI{}
 	model := NewAppModel(store)
