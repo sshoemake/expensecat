@@ -47,7 +47,6 @@ func NewReportModel(store storage.Storage) ReportModel {
 }
 
 func (m ReportModel) Init() tea.Cmd {
-	m.executeReport()
 	return nil
 }
 
