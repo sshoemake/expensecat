@@ -42,17 +42,22 @@ go build -o bin/expensecat
 | Option | Description |
 |--------|-------------|
 | **Import Expenses** | Import CSV files into the tracker |
-| **Manage Expenses** | Browse, search, edit, and delete expenses |
+| **Manage Expenses** | Browse, search, edit, and delete expenses (←→ to page, Home/End to jump) |
 | **View Monthly Totals** | View spending reports by month and category (←→ to navigate months) |
-| **View Recurring Expenses** | Check status of recurring payments (paid/unpaid for current month) |
+| **View Recurring Expenses** | Check status of recurring payments due in the selected month |
 | **Settings** | Configure application settings |
 | **Quit** | Exit the application |
 
+### Manage Expenses
+
+Use **←→** to move between pages, **Home** to jump to the first expense, **End** to jump to the last expense, **↑↓** to move the cursor, **/** to search, **c** to filter by category, and **d** to filter by date range.
+
 ### View Recurring Expenses
 
-From the main menu, select "View Recurring Expenses" to see a list of your recurring payments and their status for the current month.
+From the main menu, select "View Recurring Expenses" to see the recurring payments due in a month and whether each one has been paid.
 
 - Use **←→** keys to navigate between months
+- Only payments that are enabled and scheduled for the selected month are shown
 - Use **↑↓** to scroll through the list
 - Each expense shows: name, amount, and paid status
 - Press **Enter** or **Esc** to return to the main menu
@@ -73,11 +78,10 @@ Configure recurring payments from **Settings → Recurring Expenses**:
 
 - **Name** - Description of the payment
 - **Category** - Which category to assign matching expenses
-- **Interval** - How often (daily, weekly, monthly, yearly)
-- **Occurrences** - How many times to repeat
+- **Months** - Calendar months the payment occurs (`all`, or a list like `3,6,9,12` or `Jan,Mar,Jun,Sep,Dec`)
 - **Enabled** - Whether the payment is active
 
-Matching is done by comparing recurring expense names against expense names (case-insensitive substring match).
+Matching is done by comparing recurring expense names against expense names (case-insensitive substring match). Payments repeat every year on the selected months.
 
 #### Exclusion List
 

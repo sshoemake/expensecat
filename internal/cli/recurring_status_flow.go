@@ -32,16 +32,10 @@ type RecurringStatusItem struct {
 
 func NewRecurringStatusModel(store storage.Storage) RecurringStatusModel {
 	now := time.Now()
-	month := int(now.Month()) - 1
-	year := now.Year()
-	if month < 1 {
-		month = 12
-		year--
-	}
 	return RecurringStatusModel{
 		storage: store,
-		month:   month,
-		year:    year,
+		month:   int(now.Month()),
+		year:    now.Year(),
 	}
 }
 
@@ -69,7 +63,7 @@ func (m RecurringStatusModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor--
 			}
 		case "down", "j":
-			if m.showResults && m.cursor < len(m.results) {
+			if m.showResults && m.cursor < len(m.results)-1 {
 				m.cursor++
 			}
 		case "enter":
@@ -120,6 +114,10 @@ func (m *RecurringStatusModel) executeQuery() {
 	}
 
 	for _, rec := range recurringExpenses {
+		if !rec.IsDueIn(m.month) {
+			continue
+		}
+
 		item := RecurringStatusItem{
 			Name:   rec.Name,
 			Amount: rec.Amount,
@@ -152,7 +150,7 @@ func (m RecurringStatusModel) View() string {
 		s.WriteString("───────────────────────────────────────\n")
 
 		if len(m.results) == 0 {
-			s.WriteString("  (no recurring expenses defined)\n")
+			s.WriteString("  (no recurring expenses due this month)\n")
 		} else {
 			for i, r := range m.results {
 				cursor := "  "
@@ -184,7 +182,7 @@ func (m RecurringStatusModel) View() string {
 	}
 
 	if len(m.results) == 0 {
-		s.WriteString("  (no recurring expenses defined)\n")
+		s.WriteString("  (no recurring expenses due this month)\n")
 	} else {
 		for i, r := range m.results {
 			cursor := "  "

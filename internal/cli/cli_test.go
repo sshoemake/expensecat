@@ -4749,14 +4749,8 @@ func (m *mockStoreForRecurringStatus) UpdateRecurringExpense(string, storage.Rec
 
 func TestRecurringStatusModel_Initialization(t *testing.T) {
 	now := time.Now()
-	expectedMonth := int(now.Month()) - 1
-	if expectedMonth == 0 {
-		expectedMonth = 12
-	}
+	expectedMonth := int(now.Month())
 	expectedYear := now.Year()
-	if expectedMonth == 12 {
-		expectedYear--
-	}
 
 	store := &mockStoreForRecurringStatus{}
 	model := NewRecurringStatusModel(store)
@@ -4791,7 +4785,7 @@ func TestRecurringStatusModel_ExecuteQuery_NoRecurring(t *testing.T) {
 func TestRecurringStatusModel_ExecuteQuery_WithPaid(t *testing.T) {
 	store := &mockStoreForRecurringStatus{
 		recurringExpenses: []storage.RecurringExpense{
-			{ID: "rec-1", Name: "Netflix", Amount: 15.00},
+			{ID: "rec-1", Name: "Netflix", Amount: 15.00, Enabled: true, StartDate: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), Months: storage.AllMonths()},
 		},
 		expenses: []storage.Expense{
 			{ID: "exp-1", Name: "Netflix Subscription", Amount: 15.00, Date: time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)},
@@ -4817,7 +4811,7 @@ func TestRecurringStatusModel_ExecuteQuery_WithPaid(t *testing.T) {
 func TestRecurringStatusModel_ExecuteQuery_WithPending(t *testing.T) {
 	store := &mockStoreForRecurringStatus{
 		recurringExpenses: []storage.RecurringExpense{
-			{ID: "rec-1", Name: "Netflix", Amount: 15.00},
+			{ID: "rec-1", Name: "Netflix", Amount: 15.00, Enabled: true, StartDate: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), Months: storage.AllMonths()},
 		},
 		expenses: []storage.Expense{},
 	}
@@ -4962,6 +4956,8 @@ func TestReportModel_NavigateMonth_DecemberToJanuary(t *testing.T) {
 type mockStoreForRecurringList struct {
 	recurring  []storage.RecurringExpense
 	categories []string
+	added      []storage.RecurringExpense
+	updated    []storage.RecurringExpense
 	err        error
 }
 
@@ -5001,9 +4997,13 @@ func (m *mockStoreForRecurringList) GetRecurringExpense(string) (storage.Recurri
 	}
 	return storage.RecurringExpense{}, fmt.Errorf("not found")
 }
-func (m *mockStoreForRecurringList) AddRecurringExpense(e storage.RecurringExpense) error { return nil }
-func (m *mockStoreForRecurringList) RemoveRecurringExpense(id string, b bool) error       { return m.err }
+func (m *mockStoreForRecurringList) AddRecurringExpense(e storage.RecurringExpense) error {
+	m.added = append(m.added, e)
+	return nil
+}
+func (m *mockStoreForRecurringList) RemoveRecurringExpense(id string, b bool) error { return m.err }
 func (m *mockStoreForRecurringList) UpdateRecurringExpense(id string, e storage.RecurringExpense, b bool) error {
+	m.updated = append(m.updated, e)
 	return nil
 }
 
@@ -5059,13 +5059,35 @@ func TestRecurringListModel_Update_Down(t *testing.T) {
 		categories: []string{"Food", "Travel"},
 	}
 	model := NewRecurringListModel(store)
-	model.payments = []storage.RecurringExpense{{ID: "1"}}
+	model.payments = []storage.RecurringExpense{{ID: "1"}, {ID: "2"}}
+	model.cursor = 0
+
+	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyDown})
+	newRecurringList := newModel.(RecurringListModel)
+	if newRecurringList.cursor != 1 {
+		t.Errorf("Expected cursor 1 after moving down, got %d", newRecurringList.cursor)
+	}
+
+	lockedModel, _ := newRecurringList.Update(tea.KeyMsg{Type: tea.KeyDown})
+	locked := lockedModel.(RecurringListModel)
+	if locked.cursor != 1 {
+		t.Errorf("Expected cursor to stay at last item 1, got %d", locked.cursor)
+	}
+}
+
+func TestRecurringListModel_Update_Down_EmptyList(t *testing.T) {
+	store := &mockStoreForRecurringList{
+		recurring:  []storage.RecurringExpense{},
+		categories: []string{"Food", "Travel"},
+	}
+	model := NewRecurringListModel(store)
+	model.payments = nil
 
 	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyDown})
 	newRecurringList := newModel.(RecurringListModel)
 
-	if newRecurringList.cursor != 1 {
-		t.Error("Expected cursor to move down")
+	if newRecurringList.cursor != 0 {
+		t.Errorf("Expected cursor to stay at 0, got %d", newRecurringList.cursor)
 	}
 }
 
@@ -5266,26 +5288,28 @@ func TestRecurringListModel_handleFieldInput_Category(t *testing.T) {
 
 	model.handleFieldInput()
 
-	if model.field != FieldScheduleType {
-		t.Error("Expected field to move to ScheduleType")
+	if model.field != FieldMonths {
+		t.Error("Expected field to move to Months")
 	}
 }
 
-func TestRecurringListModel_handleFieldInput_InvalidSchedule(t *testing.T) {
+func TestRecurringListModel_handleFieldInput_InvalidMonth(t *testing.T) {
 	store := &mockStoreForRecurringList{
 		recurring:  []storage.RecurringExpense{},
 		categories: []string{"Food", "Travel"},
 	}
 	model := NewRecurringListModel(store)
-	model.field = FieldScheduleType
-	model.inputValue = "invalid"
+	model.field = FieldMonths
+	model.inputValue = "13"
 	model.editing = storage.RecurringExpense{}
 
 	model.handleFieldInput()
 
-	// Should stay on schedule type for invalid input
-	if model.field != FieldScheduleType {
-		t.Error("Expected to stay on invalid schedule type")
+	if model.field != FieldMonths {
+		t.Error("Expected to stay on months for invalid input")
+	}
+	if model.errorMsg == "" {
+		t.Error("Expected an error message for invalid month")
 	}
 }
 
@@ -5369,13 +5393,19 @@ func TestRecurringStatusModel_Update_Down(t *testing.T) {
 	}
 	model := NewRecurringStatusModel(store)
 	model.showResults = true
-	model.results = []RecurringStatusItem{{Name: "Test", Paid: false}}
+	model.results = []RecurringStatusItem{{Name: "Test"}, {Name: "Other"}}
+	model.cursor = 0
 
 	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyDown})
 	newRecurringStatus := newModel.(RecurringStatusModel)
-
 	if newRecurringStatus.cursor != 1 {
-		t.Error("Expected cursor to move down")
+		t.Errorf("Expected cursor 1 after moving down, got %d", newRecurringStatus.cursor)
+	}
+
+	lockedModel, _ := newRecurringStatus.Update(tea.KeyMsg{Type: tea.KeyDown})
+	locked := lockedModel.(RecurringStatusModel)
+	if locked.cursor != 1 {
+		t.Errorf("Expected cursor to stay at last item 1, got %d", locked.cursor)
 	}
 }
 
@@ -5436,26 +5466,83 @@ func TestRecurringListModel_handleFieldInput_Enabled(t *testing.T) {
 	model.field = FieldEnabled
 	model.mode = RecurringAdd
 	model.inputValue = "y"
+	model.editing = storage.RecurringExpense{
+		Name:      "Netflix",
+		Category:  "Food",
+		StartDate: time.Now(),
+		Months:    storage.AllMonths(),
+		Enabled:   false,
+	}
 
 	model.handleFieldInput()
 
-	// Verify input was processed (mode or field changed or save was attempted)
-	_ = model.inputValue // Used
+	if len(store.added) != 1 {
+		t.Fatalf("Expected one saved payment, got %d", len(store.added))
+	}
+	saved := store.added[0]
+	if !saved.Enabled {
+		t.Error("Expected enabled to be true")
+	}
+	if saved.Occurrences != 12 {
+		t.Errorf("Expected occurrences 12 when enabled, got %d", saved.Occurrences)
+	}
 }
 
-func TestRecurringListModel_handleFieldInput_Schedule(t *testing.T) {
+func TestRecurringListModel_handleFieldInput_Enabled_Disabled(t *testing.T) {
 	store := &mockStoreForRecurringList{
 		recurring:  []storage.RecurringExpense{},
 		categories: []string{"Food"},
 	}
 	model := NewRecurringListModel(store)
-	model.field = FieldScheduleType
-	model.inputValue = "monthly"
+	model.field = FieldEnabled
+	model.mode = RecurringAdd
+	model.inputValue = "n"
+	model.editing = storage.RecurringExpense{
+		Name:      "Netflix",
+		Category:  "Food",
+		StartDate: time.Now(),
+		Months:    storage.AllMonths(),
+		Enabled:   true,
+	}
 
 	model.handleFieldInput()
 
-	if model.field != FieldEnabled {
-		t.Error("Expected field to move to Enabled")
+	if len(store.added) != 1 {
+		t.Fatalf("Expected one saved payment, got %d", len(store.added))
+	}
+	saved := store.added[0]
+	if saved.Enabled {
+		t.Error("Expected enabled to be false")
+	}
+	if saved.Occurrences != 0 {
+		t.Errorf("Expected occurrences 0 when disabled, got %d", saved.Occurrences)
+	}
+}
+
+func TestRecurringListModel_handleFieldInput_Enabled_BlankKeepsState(t *testing.T) {
+	store := &mockStoreForRecurringList{
+		recurring:  []storage.RecurringExpense{},
+		categories: []string{"Food"},
+	}
+	model := NewRecurringListModel(store)
+	model.field = FieldEnabled
+	model.mode = RecurringAdd
+	model.inputValue = ""
+	model.editing = storage.RecurringExpense{
+		Name:      "Netflix",
+		Category:  "Food",
+		StartDate: time.Now(),
+		Months:    storage.AllMonths(),
+		Enabled:   true,
+	}
+
+	model.handleFieldInput()
+
+	if len(store.added) != 1 {
+		t.Fatalf("Expected one saved payment, got %d", len(store.added))
+	}
+	if !store.added[0].Enabled {
+		t.Error("Expected blank answer to keep enabled true")
 	}
 }
 
@@ -5466,11 +5553,24 @@ func TestRecurringListModel_handleFieldInput_Months(t *testing.T) {
 	}
 	model := NewRecurringListModel(store)
 	model.field = FieldMonths
-	model.inputValue = "Jan,Mar"
+	model.inputValue = "Mar,1,9,6"
+	model.editing = storage.RecurringExpense{Enabled: true}
 
 	model.handleFieldInput()
 
-	// Just verify no panic - the logic changes based on schedule type
+	if model.field != FieldEnabled {
+		t.Error("Expected field to move to Enabled")
+	}
+	want := []int{1, 3, 6, 9}
+	if len(model.editing.Months) != len(want) {
+		t.Fatalf("Expected months %v, got %v", want, model.editing.Months)
+	}
+	for i := range want {
+		if model.editing.Months[i] != want[i] {
+			t.Errorf("Expected months %v, got %v", want, model.editing.Months)
+			break
+		}
+	}
 }
 
 func TestRecurringListModel_removePayment_Error(t *testing.T) {
@@ -5603,12 +5703,22 @@ func TestRecurringStatusModel_Update_MonthNav(t *testing.T) {
 	model := NewRecurringStatusModel(store)
 
 	initialMonth := model.month
+	initialYear := model.year
 
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("right")})
 	updatedModel := updated.(RecurringStatusModel)
 
-	if updatedModel.month != initialMonth+1 {
-		t.Errorf("Expected month to increment from %d to %d, got %d", initialMonth, initialMonth+1, updatedModel.month)
+	expectedMonth := initialMonth + 1
+	expectedYear := initialYear
+	if expectedMonth > 12 {
+		expectedMonth = 1
+		expectedYear++
+	}
+	if updatedModel.month != expectedMonth {
+		t.Errorf("Expected month to increment from %d to %d, got %d", initialMonth, expectedMonth, updatedModel.month)
+	}
+	if updatedModel.year != expectedYear {
+		t.Errorf("Expected year to increment from %d to %d, got %d", initialYear, expectedYear, updatedModel.year)
 	}
 }
 
@@ -5619,12 +5729,22 @@ func TestRecurringStatusModel_Update_MonthNav_Decrement(t *testing.T) {
 	model := NewRecurringStatusModel(store)
 
 	initialMonth := model.month
+	initialYear := model.year
 
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("left")})
 	updatedModel := updated.(RecurringStatusModel)
 
-	if updatedModel.month != initialMonth-1 {
-		t.Errorf("Expected month to decrement from %d to %d, got %d", initialMonth, initialMonth-1, updatedModel.month)
+	expectedMonth := initialMonth - 1
+	expectedYear := initialYear
+	if expectedMonth < 1 {
+		expectedMonth = 12
+		expectedYear--
+	}
+	if updatedModel.month != expectedMonth {
+		t.Errorf("Expected month to decrement from %d to %d, got %d", initialMonth, expectedMonth, updatedModel.month)
+	}
+	if updatedModel.year != expectedYear {
+		t.Errorf("Expected year to decrement from %d to %d, got %d", initialYear, expectedYear, updatedModel.year)
 	}
 }
 
@@ -5875,4 +5995,161 @@ func TestRecurringListModel_Update_EnterInDeleteConfirm_BackOption(t *testing.T)
 	_, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 
 	// Enter on back option should just switch to view mode (no cmd)
+}
+
+func TestExpenseListModel_HomeKey(t *testing.T) {
+	expenses := make([]storage.Expense, 25)
+	for i := 0; i < 25; i++ {
+		expenses[i] = storage.Expense{ID: fmt.Sprintf("test-%d", i), Name: fmt.Sprintf("Expense %d", i), Amount: 10.00, Category: "Food", Date: time.Now()}
+	}
+	store := &mockStoreWithExpenses{expenses: expenses, categories: []string{"Food"}}
+	model := NewExpenseListModel(store)
+	model.cursor = 13
+	model.page = 1
+
+	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyHome})
+	updated := *newModel.(*ExpenseListModel)
+
+	if updated.cursor != 0 {
+		t.Errorf("cursor = %d, want 0", updated.cursor)
+	}
+	if updated.page != 0 {
+		t.Errorf("page = %d, want 0", updated.page)
+	}
+}
+
+func TestExpenseListModel_EndKey(t *testing.T) {
+	expenses := make([]storage.Expense, 25)
+	for i := 0; i < 25; i++ {
+		expenses[i] = storage.Expense{ID: fmt.Sprintf("test-%d", i), Name: fmt.Sprintf("Expense %d", i), Amount: 10.00, Category: "Food", Date: time.Now()}
+	}
+	store := &mockStoreWithExpenses{expenses: expenses, categories: []string{"Food"}}
+	model := NewExpenseListModel(store)
+
+	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnd})
+	updated := *newModel.(*ExpenseListModel)
+
+	if updated.cursor != 24 {
+		t.Errorf("cursor = %d, want 24", updated.cursor)
+	}
+	if updated.page != 2 {
+		t.Errorf("page = %d, want 2", updated.page)
+	}
+}
+
+func TestExpenseListModel_HomeEnd_EmptyList(t *testing.T) {
+	store := &mockStoreWithExpenses{expenses: []storage.Expense{}, categories: []string{"Food"}}
+	model := NewExpenseListModel(store)
+
+	homeModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyHome})
+	home := *homeModel.(*ExpenseListModel)
+	if home.cursor != 0 || home.page != 0 {
+		t.Errorf("Home on empty list = cursor %d page %d, want 0/0", home.cursor, home.page)
+	}
+
+	endModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnd})
+	end := *endModel.(*ExpenseListModel)
+	if end.cursor != 0 || end.page != 0 {
+		t.Errorf("End on empty list = cursor %d page %d, want 0/0", end.cursor, end.page)
+	}
+}
+
+func TestParseMonthsInput(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		want    []int
+		wantErr bool
+	}{
+		{name: "all", input: "all", want: storage.AllMonths()},
+		{name: "blank means all", input: "", want: storage.AllMonths()},
+		{name: "numbers", input: "3,6,9,12", want: []int{3, 6, 9, 12}},
+		{name: "numbers sorted and deduped", input: "12, 3, 9, 6, 3", want: []int{3, 6, 9, 12}},
+		{name: "month names", input: "Jan,Mar", want: []int{1, 3}},
+		{name: "full month names", input: "March,September", want: []int{3, 9}},
+		{name: "month above range", input: "13", wantErr: true},
+		{name: "month below range", input: "0", wantErr: true},
+		{name: "unknown month", input: "foo", wantErr: true},
+		{name: "empty entry", input: "3,,6", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseMonthsInput(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("parseMonthsInput(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("parseMonthsInput(%q) = %v, want %v", tt.input, got, tt.want)
+			}
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Errorf("parseMonthsInput(%q) = %v, want %v", tt.input, got, tt.want)
+					break
+				}
+			}
+		})
+	}
+}
+
+func TestMonthsToInput(t *testing.T) {
+	if got := monthsToInput(storage.AllMonths()); got != "all" {
+		t.Errorf("monthsToInput(all) = %q, want %q", got, "all")
+	}
+	if got := monthsToInput([]int{12, 3, 6, 9, 3}); got != "3,6,9,12" {
+		t.Errorf("monthsToInput(specific) = %q, want %q", got, "3,6,9,12")
+	}
+	if got := monthsToInput(nil); got != "" {
+		t.Errorf("monthsToInput(nil) = %q, want empty", got)
+	}
+}
+
+func TestMonthsLabel(t *testing.T) {
+	if got := monthsLabel(storage.AllMonths()); got != "All" {
+		t.Errorf("monthsLabel(all) = %q, want %q", got, "All")
+	}
+	if got := monthsLabel(nil); got != "None" {
+		t.Errorf("monthsLabel(nil) = %q, want %q", got, "None")
+	}
+	if got := monthsLabel([]int{3, 1}); got != "Jan,Mar" {
+		t.Errorf("monthsLabel([3 1]) = %q, want %q", got, "Jan,Mar")
+	}
+}
+
+func TestRecurringStatusModel_ExecuteQuery_FiltersUnscheduled(t *testing.T) {
+	store := &mockStoreForRecurringStatus{
+		recurringExpenses: []storage.RecurringExpense{
+			{ID: "monthly", Name: "Monthly", Enabled: true, Months: storage.AllMonths(), StartDate: time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)},
+			{ID: "quarterly", Name: "Quarterly", Enabled: true, Months: []int{3, 6, 9, 12}, StartDate: time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)},
+			{ID: "annual", Name: "Annual", Enabled: true, Months: []int{7}, StartDate: time.Date(2026, time.July, 15, 0, 0, 0, 0, time.UTC)},
+			{ID: "paused", Name: "Paused", Enabled: false, Months: storage.AllMonths(), StartDate: time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)},
+			{ID: "legacy-yearly", Name: "Legacy Annual", Interval: "yearly", Occurrences: 12, StartDate: time.Date(2025, time.July, 1, 0, 0, 0, 0, time.UTC)},
+		},
+	}
+	model := NewRecurringStatusModel(store)
+	model.month = 4
+	model.year = 2026
+
+	model.executeQuery()
+
+	if len(model.results) != 1 || model.results[0].Name != "Monthly" {
+		t.Fatalf("April results = %+v, want only Monthly", model.results)
+	}
+
+	model.month = 7
+	model.executeQuery()
+
+	names := make(map[string]bool, len(model.results))
+	for _, result := range model.results {
+		names[result.Name] = true
+	}
+	if !names["Monthly"] || !names["Annual"] || !names["Legacy Annual"] {
+		t.Errorf("July results = %+v, want Monthly, Annual, Legacy Annual", model.results)
+	}
+	if names["Quarterly"] || names["Paused"] {
+		t.Errorf("July results = %+v, should not include Quarterly or Paused", model.results)
+	}
 }

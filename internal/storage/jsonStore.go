@@ -308,6 +308,9 @@ func (s *jsonStore) GetRecurringExpenses() ([]RecurringExpense, error) {
 	if err != nil {
 		return nil, err
 	}
+	for i := range config.RecurringExpenses {
+		config.RecurringExpenses[i].Normalize()
+	}
 	return config.RecurringExpenses, nil
 }
 
@@ -336,6 +339,10 @@ func (s *jsonStore) AddRecurringExpense(recurringExpense RecurringExpense) error
 	}
 	if recurringExpense.Currency == "" {
 		recurringExpense.Currency = s.defaults["currency"]
+	}
+	recurringExpense.Normalize()
+	if err := recurringExpense.Validate(); err != nil {
+		return err
 	}
 	config.RecurringExpenses = append(config.RecurringExpenses, recurringExpense)
 	if err := s.writeConfigFile(s.configPath, config); err != nil {
@@ -399,6 +406,10 @@ func (s *jsonStore) UpdateRecurringExpense(id string, recurringExpense Recurring
 			recurringExpense.ID = id // Ensure ID is preserved
 			if recurringExpense.Currency == "" {
 				recurringExpense.Currency = s.defaults["currency"]
+			}
+			recurringExpense.Normalize()
+			if err := recurringExpense.Validate(); err != nil {
+				return err
 			}
 			config.RecurringExpenses[i] = recurringExpense
 			found = true
