@@ -37,6 +37,8 @@ type ExpenseListModel struct {
 	editingExpense     storage.Expense
 	editField          int
 	editValue          string
+	editTail           int
+	searchTail         int
 	showCategoryPicker bool
 	categoryPickerIdx  int
 	errorMsg           string
@@ -206,14 +208,17 @@ func (m *ExpenseListModel) updateBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd)
 	case "/":
 		m.mode = ExpenseListSearch
 		m.searchQuery = ""
+		m.searchTail = 0
 		m.categoryFilter = ""
 		m.startDateFilter = ""
 		m.endDateFilter = ""
 	case "c":
 		m.mode = ExpenseListSearch
+		m.searchTail = 0
 		m.categoryFilter = ""
 	case "d":
 		m.mode = ExpenseListSearch
+		m.searchTail = 0
 		m.startDateFilter = ""
 		m.endDateFilter = ""
 	case "enter", "e":
@@ -222,6 +227,7 @@ func (m *ExpenseListModel) updateBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd)
 			m.mode = ExpenseListEdit
 			m.editField = 0
 			m.editValue = m.filteredExpenses[m.cursor].Name
+			m.editTail = 0
 		}
 	case "x", "D":
 		if len(m.filteredExpenses) > 0 {
@@ -269,19 +275,10 @@ func (m *ExpenseListModel) updateSearchMode(msg tea.KeyMsg) (tea.Model, tea.Cmd)
 	case "enter":
 		m.mode = ExpenseListBrowse
 		m.applyFilters()
-	case "backspace":
-		if len(m.searchQuery) > 0 {
-			m.searchQuery = m.searchQuery[:len(m.searchQuery)-1]
-		}
-	case "left", "right":
-		// Ignore arrow keys in search mode
-	case " ":
-		if msg.Type == tea.KeySpace {
-			m.searchQuery += " "
-		}
 	default:
-		if msg.Type == tea.KeyRunes {
-			m.searchQuery += msg.String()
+		if value, tail, handled := applyTextEdit(msg, m.searchQuery, m.searchTail); handled {
+			m.searchQuery = value
+			m.searchTail = tail
 		}
 	}
 	return m, nil
@@ -304,6 +301,7 @@ func (m *ExpenseListModel) updateEditMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			m.editValue = m.categories[m.categoryPickerIdx]
+			m.editTail = 0
 			m.showCategoryPicker = false
 		case "esc", "tab":
 			m.showCategoryPicker = false
@@ -333,26 +331,20 @@ func (m *ExpenseListModel) updateEditMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.editField = (m.editField + 1) % 5
 			m.editValue = m.getEditFieldValue()
+			m.editTail = 0
 		}
 	case "up", "k":
 		m.editField = (m.editField - 1 + 5) % 5
 		m.editValue = m.getEditFieldValue()
+		m.editTail = 0
 	case "down", "j":
 		m.editField = (m.editField + 1) % 5
 		m.editValue = m.getEditFieldValue()
-	case "backspace":
-		if len(m.editValue) > 0 {
-			m.editValue = m.editValue[:len(m.editValue)-1]
-		}
-	case "left", "right":
-		// Ignore arrow keys in edit mode
-	case " ":
-		if msg.Type == tea.KeySpace {
-			m.editValue += " "
-		}
+		m.editTail = 0
 	default:
-		if msg.Type == tea.KeyRunes {
-			m.editValue += msg.String()
+		if value, tail, handled := applyTextEdit(msg, m.editValue, m.editTail); handled {
+			m.editValue = value
+			m.editTail = tail
 		}
 	}
 	return m, nil
@@ -538,10 +530,10 @@ func (m ExpenseListModel) viewSearch() string {
 	s.WriteString("─────────────────────────────\n\n")
 
 	s.WriteString("Search: ")
-	s.WriteString(m.searchQuery)
-	s.WriteString("_\n\n")
+	s.WriteString(renderInputCursor(m.searchQuery, m.searchTail))
+	s.WriteString("\n\n")
 
-	s.WriteString("Press Enter to search or Esc to cancel\n")
+	s.WriteString("←→ Move cursor  Enter to search or Esc to cancel\n")
 
 	return s.String()
 }
@@ -572,11 +564,17 @@ func (m ExpenseListModel) viewEdit() string {
 		if m.editField == i {
 			cursor = "> "
 		}
-		fmt.Fprintf(&s, "%s%-10s: %s", cursor, f.label, f.value)
+		value := f.value
 		if f.edit {
-			s.WriteString(" _")
+			if m.showCategoryPicker {
+				value += " _"
+			} else if m.editValue != "" {
+				value = renderInputCursor(m.editValue, m.editTail)
+			} else {
+				value += " _"
+			}
 		}
-		s.WriteString("\n")
+		fmt.Fprintf(&s, "%s%-10s: %s\n", cursor, f.label, value)
 	}
 
 	if m.errorMsg != "" {
@@ -595,8 +593,8 @@ func (m ExpenseListModel) viewEdit() string {
 	} else {
 		s.WriteString("Tab Next field  Type to edit\n")
 	}
-	s.WriteString("↑↓ Select field  Enter Save\n")
-	s.WriteString("Esc Cancel\n")
+	s.WriteString("↑↓ Select field  ←→ Move cursor\n")
+	s.WriteString("Enter Save  Esc Cancel\n")
 
 	return s.String()
 }
