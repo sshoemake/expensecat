@@ -64,6 +64,7 @@ func (m AppModel) Init() tea.Cmd {
 func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case NavigationMsg:
+		previousScreen := m.currentScreen
 		m.currentScreen = msg.Destination
 		switch msg.Destination {
 		case ScreenImport:
@@ -81,11 +82,19 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case ScreenCategoryList:
 			m.categoryModel = NewCategoryListModel(m.store)
 		case ScreenExpenseList:
-			m.expenseListModel = NewExpenseListModel(m.store)
+			if msg.Payee != "" {
+				m.expenseListModel = NewExpenseListModelForPayee(m.store, msg.Payee)
+			} else {
+				m.expenseListModel = NewExpenseListModel(m.store)
+			}
 		case ScreenRecurringList:
 			m.recurringModel = NewRecurringListModel(m.store)
 		case ScreenRecurringStatus:
-			m.recurringStatusModel = NewRecurringStatusModel(m.store)
+			if previousScreen == ScreenExpenseList {
+				m.recurringStatusModel.executeQuery()
+			} else {
+				m.recurringStatusModel = NewRecurringStatusModel(m.store)
+			}
 		}
 		return m, nil
 
