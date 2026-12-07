@@ -44,7 +44,7 @@ go build -o bin/expensecat
 | **Import Expenses** | Import CSV files into the tracker |
 | **Manage Expenses** | Browse, search, edit, and delete expenses (←→ to page, Home/End to jump) |
 | **View Monthly Totals** | View spending reports by month and category (←→ to navigate months) |
-| **View Recurring Expenses** | Check status of recurring payments due in the selected month |
+| **View Recurring Expenses** | Check recurring payment status and drill into a payee's full expense history |
 | **Settings** | Configure application settings |
 | **Quit** | Exit the application |
 
@@ -58,9 +58,12 @@ From the main menu, select "View Recurring Expenses" to see the recurring paymen
 
 - Use **←→** keys to navigate between months
 - Only payments that are enabled and scheduled for the selected month are shown
-- Use **↑↓** to scroll through the list
+- Use **↑↓** to select a recurring payment
 - Each expense shows: name, amount, and paid status
-- Press **Enter** or **Esc** to return to the main menu
+- Press **Enter** to view every expense matching the selected payee across all months, paid or not
+- Press **Esc** to return to the main menu from the monthly status, or back to the monthly status from a payee's expense list
+
+Payee matching uses a case-insensitive substring match, so a recurring payment named "Netflix" also finds expenses such as "Netflix Subscription".
 
 ### Settings
 

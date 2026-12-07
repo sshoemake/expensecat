@@ -32,11 +32,13 @@ type RecurringStatusItem struct {
 
 func NewRecurringStatusModel(store storage.Storage) RecurringStatusModel {
 	now := time.Now()
-	return RecurringStatusModel{
+	m := RecurringStatusModel{
 		storage: store,
 		month:   int(now.Month()),
 		year:    now.Year(),
 	}
+	m.executeQuery()
+	return m
 }
 
 func (m RecurringStatusModel) Init() tea.Cmd {
@@ -68,12 +70,15 @@ func (m RecurringStatusModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if m.showResults {
-				return m, func() tea.Msg {
-					return NavigationMsg{Destination: ScreenMainMenu}
+				if len(m.results) == 0 {
+					return m, nil
 				}
-			} else {
-				m.executeQuery()
+				payee := m.results[m.cursor].Name
+				return m, func() tea.Msg {
+					return NavigationMsg{Destination: ScreenExpenseList, Payee: payee}
+				}
 			}
+			m.executeQuery()
 		}
 	}
 	return m, nil
@@ -136,6 +141,13 @@ func (m *RecurringStatusModel) executeQuery() {
 		m.results = append(m.results, item)
 	}
 
+	if m.cursor >= len(m.results) {
+		m.cursor = len(m.results) - 1
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+
 	m.showResults = true
 }
 
@@ -165,12 +177,10 @@ func (m RecurringStatusModel) View() string {
 			}
 		}
 
-		s.WriteString("\n←→ Previous/Next Month\n")
-		s.WriteString("Enter Return to Menu\n")
+		s.WriteString("\n↑↓ Select payee  ←→ Previous/Next Month\n")
+		s.WriteString("Enter View Expenses  Esc Menu\n")
 		return s.String()
 	}
-
-	m.executeQuery()
 
 	monthName := time.Month(m.month).String()
 	fmt.Fprintf(&s, "%s %d Recurring Expenses\n", monthName, m.year)

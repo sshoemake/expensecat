@@ -2,6 +2,7 @@ package cli
 
 type NavigationMsg struct {
 	Destination int
+	Payee       string
 }
 
 const (

@@ -2811,7 +2811,76 @@ func TestExpenseListModel_Esc_NavigatesBack(t *testing.T) {
 	_ = *newModel.(*ExpenseListModel)
 
 	if cmd == nil {
-		t.Error("Esc should return navigation command")
+		t.Fatal("Esc should return navigation command")
+	}
+	msg, ok := cmd().(NavigationMsg)
+	if !ok {
+		t.Fatalf("Expected NavigationMsg, got %T", cmd())
+	}
+	if msg.Destination != ScreenMainMenu {
+		t.Errorf("Esc destination = %d, want ScreenMainMenu (%d)", msg.Destination, ScreenMainMenu)
+	}
+}
+
+func TestExpenseListModel_Esc_ReturnsToRecurringStatusForPayee(t *testing.T) {
+	store := &mockStoreForRecurringStatus{}
+	model := NewExpenseListModelForPayee(store, "Netflix")
+
+	_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd == nil {
+		t.Fatal("Esc should return navigation command")
+	}
+	msg, ok := cmd().(NavigationMsg)
+	if !ok {
+		t.Fatalf("Expected NavigationMsg, got %T", cmd())
+	}
+	if msg.Destination != ScreenRecurringStatus {
+		t.Errorf("Esc destination = %d, want ScreenRecurringStatus (%d)", msg.Destination, ScreenRecurringStatus)
+	}
+}
+
+func TestNewExpenseListModelForPayee_FiltersAcrossMonths(t *testing.T) {
+	store := &mockStoreForRecurringStatus{
+		expenses: []storage.Expense{
+			{ID: "exp-1", Name: "Netflix Subscription", Category: "Subscriptions", Amount: 15.00, Date: time.Date(2025, 1, 15, 0, 0, 0, 0, time.UTC)},
+			{ID: "exp-2", Name: "NETFLIX", Category: "Subscriptions", Amount: 20.00, Date: time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)},
+			{ID: "exp-3", Name: "Spotify", Category: "Subscriptions", Amount: 10.00, Date: time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC)},
+		},
+	}
+
+	model := NewExpenseListModelForPayee(store, "netflix")
+
+	if len(model.filteredExpenses) != 2 {
+		t.Fatalf("Expected 2 matching expenses, got %d", len(model.filteredExpenses))
+	}
+	if model.filteredExpenses[0].ID != "exp-1" || model.filteredExpenses[1].ID != "exp-2" {
+		t.Errorf("Unexpected filtered expenses: %+v", model.filteredExpenses)
+	}
+	if model.searchQuery != "netflix" {
+		t.Errorf("searchQuery = %q, want %q", model.searchQuery, "netflix")
+	}
+	if model.categoryFilter != "" || model.startDateFilter != "" || model.endDateFilter != "" {
+		t.Errorf("Expected non-payee filters to be cleared, got category=%q from=%q to=%q",
+			model.categoryFilter, model.startDateFilter, model.endDateFilter)
+	}
+	if model.returnScreen != ScreenRecurringStatus {
+		t.Errorf("returnScreen = %d, want ScreenRecurringStatus (%d)", model.returnScreen, ScreenRecurringStatus)
+	}
+	if model.payeeContext != "netflix" {
+		t.Errorf("payeeContext = %q, want %q", model.payeeContext, "netflix")
+	}
+}
+
+func TestExpenseListModel_PayeeViewShowsContext(t *testing.T) {
+	store := &mockStoreForRecurringStatus{}
+	model := NewExpenseListModelForPayee(store, "Netflix")
+
+	view := model.View()
+	if !strings.Contains(view, "Expenses for Netflix (all dates)") {
+		t.Error("View should show the payee context header")
+	}
+	if !strings.Contains(view, "esc Back to Recurring") {
+		t.Error("View should advertise returning to recurring status")
 	}
 }
 
@@ -2888,6 +2957,76 @@ func TestAppModel_Update_NavigationMsg_ExpenseListScreen(t *testing.T) {
 	newAppModel := newModel.(AppModel)
 	if newAppModel.currentScreen != ScreenExpenseList {
 		t.Errorf("currentScreen = %d, want %d", newAppModel.currentScreen, ScreenExpenseList)
+	}
+}
+
+func TestAppModel_Update_NavigationMsg_ExpenseListWithPayee(t *testing.T) {
+	store := &mockStoreForRecurringStatus{
+		expenses: []storage.Expense{
+			{ID: "exp-1", Name: "Netflix Subscription", Amount: 15.00, Date: time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)},
+			{ID: "exp-2", Name: "Spotify", Amount: 10.00, Date: time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC)},
+		},
+	}
+	model := NewAppModel(store)
+
+	newModel, _ := model.Update(NavigationMsg{Destination: ScreenExpenseList, Payee: "Netflix"})
+	newAppModel := newModel.(AppModel)
+
+	if newAppModel.currentScreen != ScreenExpenseList {
+		t.Errorf("currentScreen = %d, want %d", newAppModel.currentScreen, ScreenExpenseList)
+	}
+	if newAppModel.expenseListModel.searchQuery != "Netflix" {
+		t.Errorf("searchQuery = %q, want %q", newAppModel.expenseListModel.searchQuery, "Netflix")
+	}
+	if newAppModel.expenseListModel.returnScreen != ScreenRecurringStatus {
+		t.Errorf("returnScreen = %d, want ScreenRecurringStatus (%d)",
+			newAppModel.expenseListModel.returnScreen, ScreenRecurringStatus)
+	}
+	if len(newAppModel.expenseListModel.filteredExpenses) != 1 {
+		t.Fatalf("Expected 1 filtered expense, got %d", len(newAppModel.expenseListModel.filteredExpenses))
+	}
+	if newAppModel.expenseListModel.filteredExpenses[0].ID != "exp-1" {
+		t.Errorf("Unexpected filtered expense: %+v", newAppModel.expenseListModel.filteredExpenses[0])
+	}
+}
+
+func TestAppModel_Update_NavigationMsg_RefreshesRecurringStatusOnReturn(t *testing.T) {
+	store := &mockStoreForRecurringStatus{
+		recurringExpenses: []storage.RecurringExpense{
+			{ID: "rec-1", Name: "Netflix", Amount: 15.00, Enabled: true, StartDate: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), Months: storage.AllMonths()},
+		},
+		expenses: []storage.Expense{
+			{ID: "exp-1", Name: "Netflix Subscription", Amount: 15.00, Date: time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)},
+		},
+	}
+	model := NewAppModel(store)
+	model.currentScreen = ScreenExpenseList
+	model.recurringStatusModel.month = 3
+	model.recurringStatusModel.year = 2026
+	model.recurringStatusModel.showResults = true
+	model.recurringStatusModel.cursor = 5
+
+	newModel, _ := model.Update(NavigationMsg{Destination: ScreenRecurringStatus})
+	newAppModel := newModel.(AppModel)
+
+	if newAppModel.currentScreen != ScreenRecurringStatus {
+		t.Errorf("currentScreen = %d, want %d", newAppModel.currentScreen, ScreenRecurringStatus)
+	}
+	if newAppModel.recurringStatusModel.month != 3 || newAppModel.recurringStatusModel.year != 2026 {
+		t.Errorf("Expected to preserve viewed month/year, got %d/%d",
+			newAppModel.recurringStatusModel.month, newAppModel.recurringStatusModel.year)
+	}
+	if !newAppModel.recurringStatusModel.showResults {
+		t.Error("Expected recurring status results to stay visible")
+	}
+	if len(newAppModel.recurringStatusModel.results) != 1 {
+		t.Fatalf("Expected 1 refreshed result, got %d", len(newAppModel.recurringStatusModel.results))
+	}
+	if !newAppModel.recurringStatusModel.results[0].Paid {
+		t.Error("Expected refreshed result to be marked paid")
+	}
+	if newAppModel.recurringStatusModel.cursor != 0 {
+		t.Errorf("Expected cursor to be clamped to 0, got %d", newAppModel.recurringStatusModel.cursor)
 	}
 }
 
@@ -4763,6 +4902,38 @@ func TestRecurringStatusModel_Initialization(t *testing.T) {
 	}
 }
 
+func TestRecurringStatusModel_InitializationLoadsResults(t *testing.T) {
+	store := &mockStoreForRecurringStatus{
+		recurringExpenses: []storage.RecurringExpense{
+			{ID: "rec-1", Name: "Netflix", Amount: 15.00, Enabled: true, StartDate: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), Months: storage.AllMonths()},
+			{ID: "rec-2", Name: "Spotify", Amount: 10.00, Enabled: true, StartDate: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), Months: storage.AllMonths()},
+		},
+	}
+
+	model := NewRecurringStatusModel(store)
+
+	if !model.showResults {
+		t.Error("Expected results to be loaded immediately on initialization")
+	}
+	if len(model.results) != 2 {
+		t.Fatalf("Expected 2 results, got %d", len(model.results))
+	}
+
+	view := model.View()
+	if !strings.Contains(view, "Enter View Expenses") {
+		t.Error("Initial view should show the payee drill-down help")
+	}
+	if strings.Contains(view, "←→ Navigate Months") {
+		t.Error("Initial view should not show the stale month-navigation-only help")
+	}
+
+	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyDown})
+	moved := newModel.(RecurringStatusModel)
+	if moved.cursor != 1 {
+		t.Errorf("Expected cursor to move down without pressing Enter first, got %d", moved.cursor)
+	}
+}
+
 func TestRecurringStatusModel_ExecuteQuery_NoRecurring(t *testing.T) {
 	store := &mockStoreForRecurringStatus{
 		recurringExpenses: []storage.RecurringExpense{},
@@ -4901,8 +5072,66 @@ func TestRecurringStatusModel_Esc_ReturnsToMainMenu(t *testing.T) {
 	store := &mockStoreForRecurringStatus{}
 	model := NewRecurringStatusModel(store)
 
-	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	_ = newModel.(RecurringStatusModel)
+	_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd == nil {
+		t.Fatal("Esc should return navigation command")
+	}
+	msg, ok := cmd().(NavigationMsg)
+	if !ok {
+		t.Fatalf("Expected NavigationMsg, got %T", cmd())
+	}
+	if msg.Destination != ScreenMainMenu {
+		t.Errorf("Esc destination = %d, want ScreenMainMenu (%d)", msg.Destination, ScreenMainMenu)
+	}
+}
+
+func TestRecurringStatusModel_Update_Enter_OpensPayeeExpenses(t *testing.T) {
+	store := &mockStoreForRecurringStatus{}
+	model := NewRecurringStatusModel(store)
+	model.showResults = true
+	model.results = []RecurringStatusItem{{Name: "Netflix"}, {Name: "Spotify"}}
+	model.cursor = 1
+
+	_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("Enter should return navigation command when results are shown")
+	}
+	msg, ok := cmd().(NavigationMsg)
+	if !ok {
+		t.Fatalf("Expected NavigationMsg, got %T", cmd())
+	}
+	if msg.Destination != ScreenExpenseList {
+		t.Errorf("Enter destination = %d, want ScreenExpenseList (%d)", msg.Destination, ScreenExpenseList)
+	}
+	if msg.Payee != "Spotify" {
+		t.Errorf("Enter payee = %q, want %q", msg.Payee, "Spotify")
+	}
+}
+
+func TestRecurringStatusModel_Update_Enter_NoResults(t *testing.T) {
+	store := &mockStoreForRecurringStatus{}
+	model := NewRecurringStatusModel(store)
+	model.showResults = true
+
+	_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil {
+		t.Error("Enter should do nothing when there are no recurring results")
+	}
+}
+
+func TestRecurringStatusModel_View_ShowsDrillDownHelp(t *testing.T) {
+	store := &mockStoreForRecurringStatus{}
+	model := NewRecurringStatusModel(store)
+	model.showResults = true
+	model.results = []RecurringStatusItem{{Name: "Netflix"}}
+
+	view := model.View()
+	if !strings.Contains(view, "Enter View Expenses") {
+		t.Error("View should advertise opening payee expenses")
+	}
+	if strings.Contains(view, "Enter Return to Menu") {
+		t.Error("View should no longer show the old Enter return-to-menu help")
+	}
 }
 
 func TestReportModel_NavigateMonth(t *testing.T) {

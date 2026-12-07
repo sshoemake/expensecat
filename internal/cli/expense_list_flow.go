@@ -41,6 +41,8 @@ type ExpenseListModel struct {
 	categoryPickerIdx  int
 	errorMsg           string
 	successMsg         string
+	returnScreen       int
+	payeeContext       string
 	quitting           bool
 }
 
@@ -50,6 +52,18 @@ func NewExpenseListModel(store storage.Storage) ExpenseListModel {
 		mode:    ExpenseListBrowse,
 	}
 	m.loadData()
+	return m
+}
+
+func NewExpenseListModelForPayee(store storage.Storage, payee string) ExpenseListModel {
+	m := NewExpenseListModel(store)
+	m.searchQuery = payee
+	m.categoryFilter = ""
+	m.startDateFilter = ""
+	m.endDateFilter = ""
+	m.payeeContext = payee
+	m.returnScreen = ScreenRecurringStatus
+	m.applyFilters()
 	return m
 }
 
@@ -171,8 +185,9 @@ func (m *ExpenseListModel) updateBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd)
 		m.quitting = true
 		return m, tea.Quit
 	case "esc":
+		destination := m.returnScreen
 		return m, func() tea.Msg {
-			return NavigationMsg{Destination: ScreenMainMenu}
+			return NavigationMsg{Destination: destination}
 		}
 	case "up", "k":
 		if m.cursor > 0 {
@@ -449,7 +464,11 @@ func (m ExpenseListModel) viewBrowse() string {
 	var s strings.Builder
 
 	s.WriteString(renderLogo(expenseListLogo) + "\n\n")
-	s.WriteString("Manage Expenses\n")
+	if m.payeeContext != "" {
+		fmt.Fprintf(&s, "Expenses for %s (all dates)\n", m.payeeContext)
+	} else {
+		s.WriteString("Manage Expenses\n")
+	}
 	s.WriteString("─────────────────────────────\n\n")
 
 	if m.successMsg != "" {
@@ -502,7 +521,11 @@ func (m ExpenseListModel) viewBrowse() string {
 	s.WriteString("\n─────────────────────────────\n")
 	s.WriteString("/ Search   c Category   d Dates\n")
 	s.WriteString("e Edit     x Delete     ←→ Page\n")
-	s.WriteString("Home First End Last      esc Back   q Quit\n")
+	if m.payeeContext != "" {
+		s.WriteString("Home First End Last      esc Back to Recurring   q Quit\n")
+	} else {
+		s.WriteString("Home First End Last      esc Back   q Quit\n")
+	}
 
 	return s.String()
 }
