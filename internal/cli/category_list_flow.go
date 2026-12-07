@@ -23,6 +23,7 @@ type CategoryListModel struct {
 	mode       int
 	editIndex  int
 	inputValue string
+	inputTail  int
 	errorMsg   string
 	successMsg string
 	quitting   bool
@@ -52,129 +53,154 @@ func (m CategoryListModel) Init() tea.Cmd {
 }
 
 func (m CategoryListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c":
-			m.quitting = true
-			return m, tea.Quit
-		case "esc":
-			switch m.mode {
-			case CategoryListAdd, CategoryListEdit:
-				m.inputValue = ""
-				m.mode = CategoryListView
-				m.editIndex = -1
-			case CategoryListDeleteConfirm:
-				m.mode = CategoryListView
-			case CategoryListView:
+	keyMsg, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+
+	if m.mode == CategoryListAdd || m.mode == CategoryListEdit {
+		return m.updateInput(keyMsg)
+	}
+
+	switch keyMsg.String() {
+	case "ctrl+c":
+		m.quitting = true
+		return m, tea.Quit
+	case "esc":
+		switch m.mode {
+		case CategoryListDeleteConfirm:
+			m.mode = CategoryListView
+		case CategoryListView:
+			return m, func() tea.Msg {
+				return NavigationMsg{Destination: ScreenSettings}
+			}
+		}
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+	case "down", "j":
+		if m.cursor < len(m.categories) {
+			m.cursor++
+		}
+	case "enter":
+		switch m.mode {
+		case CategoryListView:
+			if m.cursor < len(m.categories) {
+				m.mode = CategoryListEdit
+				m.editIndex = m.cursor
+				m.inputValue = m.categories[m.cursor]
+				m.inputTail = 0
+			} else if m.cursor == len(m.categories) {
 				return m, func() tea.Msg {
 					return NavigationMsg{Destination: ScreenSettings}
 				}
 			}
-		case "up", "k":
-			if m.cursor > 0 {
-				m.cursor--
-			}
-		case "down", "j":
-			switch m.mode {
-			case CategoryListView:
-				if m.cursor < len(m.categories) {
-					m.cursor++
-				}
-			}
-		case "enter":
-			switch m.mode {
-			case CategoryListView:
-				if m.cursor < len(m.categories) {
-					m.mode = CategoryListEdit
-					m.editIndex = m.cursor
-					m.inputValue = m.categories[m.cursor]
-				} else if m.cursor == len(m.categories) {
-					return m, func() tea.Msg {
-						return NavigationMsg{Destination: ScreenSettings}
-					}
-				}
-			case CategoryListAdd:
-				if m.inputValue != "" {
-					err := m.addCategory(m.inputValue)
-					if err != nil {
-						m.errorMsg = err.Error()
-					} else {
-						m.successMsg = "Category added successfully"
-						m.loadCategories()
-					}
-					m.inputValue = ""
-					m.mode = CategoryListView
-				}
-			case CategoryListEdit:
-				if m.inputValue != "" && m.editIndex >= 0 {
-					newCategories := make([]string, len(m.categories))
-					copy(newCategories, m.categories)
-					newCategories[m.editIndex] = m.inputValue
-					err := m.store.UpdateCategories(newCategories)
-					if err != nil {
-						m.errorMsg = err.Error()
-					} else {
-						m.successMsg = "Category updated successfully"
-						m.loadCategories()
-					}
-					m.inputValue = ""
-					m.editIndex = -1
-					m.mode = CategoryListView
-				}
-			case CategoryListDeleteConfirm:
-				if m.cursor < len(m.categories) {
-					m.removeCategory(m.categories[m.cursor])
-					m.loadCategories()
-					m.cursor = 0
-					m.mode = CategoryListView
-				} else {
-					m.mode = CategoryListView
-				}
-			}
-		case "y":
-			if m.mode == CategoryListDeleteConfirm && m.cursor < len(m.categories) {
+		case CategoryListDeleteConfirm:
+			if m.cursor < len(m.categories) {
 				m.removeCategory(m.categories[m.cursor])
 				m.loadCategories()
 				m.cursor = 0
 				m.mode = CategoryListView
-			}
-		case "n":
-			if m.mode == CategoryListDeleteConfirm {
+			} else {
 				m.mode = CategoryListView
 			}
-		case "backspace":
-			if (m.mode == CategoryListAdd || m.mode == CategoryListEdit) && m.inputValue != "" {
-				m.inputValue = m.inputValue[:len(m.inputValue)-1]
-			}
-		case "left", "right":
-			// Ignore arrow keys in category list input modes
-		case " ":
-			if (m.mode == CategoryListAdd || m.mode == CategoryListEdit) && msg.Type == tea.KeySpace {
-				m.inputValue += " "
-			}
-		default:
-			if (m.mode == CategoryListAdd || m.mode == CategoryListEdit) && msg.Type == tea.KeyRunes {
-				m.inputValue += msg.String()
-			}
-			if m.mode == CategoryListView {
-				switch msg.String() {
-				case "a":
-					m.mode = CategoryListAdd
-					m.inputValue = ""
-				case "e":
-					if m.cursor < len(m.categories) {
-						m.mode = CategoryListEdit
-						m.editIndex = m.cursor
-						m.inputValue = m.categories[m.cursor]
-					}
-				case "x":
-					if m.cursor < len(m.categories) {
-						m.mode = CategoryListDeleteConfirm
-					}
+		}
+	case "y":
+		if m.mode == CategoryListDeleteConfirm && m.cursor < len(m.categories) {
+			m.removeCategory(m.categories[m.cursor])
+			m.loadCategories()
+			m.cursor = 0
+			m.mode = CategoryListView
+		}
+	case "n":
+		if m.mode == CategoryListDeleteConfirm {
+			m.mode = CategoryListView
+		}
+	default:
+		if m.mode == CategoryListView {
+			switch keyMsg.String() {
+			case "a":
+				m.mode = CategoryListAdd
+				m.inputValue = ""
+				m.inputTail = 0
+			case "e":
+				if m.cursor < len(m.categories) {
+					m.mode = CategoryListEdit
+					m.editIndex = m.cursor
+					m.inputValue = m.categories[m.cursor]
+					m.inputTail = 0
+				}
+			case "x":
+				if m.cursor < len(m.categories) {
+					m.mode = CategoryListDeleteConfirm
 				}
 			}
 		}
+	}
+	return m, nil
+}
+
+func (m CategoryListModel) updateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Preserve the historical behavior of the up arrow moving the list cursor
+	// even while editing. The cursor is not visible in the form, but this keeps
+	// edit/delete selection consistent.
+	if msg.Type == tea.KeyUp {
+		if m.cursor > 0 {
+			m.cursor--
+		}
+		return m, nil
+	}
+
+	switch msg.String() {
+	case "ctrl+c":
+		m.quitting = true
+		return m, tea.Quit
+	case "esc":
+		m.inputValue = ""
+		m.inputTail = 0
+		m.mode = CategoryListView
+		m.editIndex = -1
+		return m, nil
+	case "enter":
+		switch m.mode {
+		case CategoryListAdd:
+			if m.inputValue != "" {
+				err := m.addCategory(m.inputValue)
+				if err != nil {
+					m.errorMsg = err.Error()
+				} else {
+					m.successMsg = "Category added successfully"
+					m.loadCategories()
+				}
+				m.inputValue = ""
+				m.inputTail = 0
+				m.mode = CategoryListView
+			}
+		case CategoryListEdit:
+			if m.inputValue != "" && m.editIndex >= 0 {
+				newCategories := make([]string, len(m.categories))
+				copy(newCategories, m.categories)
+				newCategories[m.editIndex] = m.inputValue
+				err := m.store.UpdateCategories(newCategories)
+				if err != nil {
+					m.errorMsg = err.Error()
+				} else {
+					m.successMsg = "Category updated successfully"
+					m.loadCategories()
+				}
+				m.inputValue = ""
+				m.inputTail = 0
+				m.editIndex = -1
+				m.mode = CategoryListView
+			}
+		}
+		return m, nil
+	}
+
+	if value, tail, handled := applyTextEdit(msg, m.inputValue, m.inputTail); handled {
+		m.inputValue = value
+		m.inputTail = tail
 	}
 	return m, nil
 }
@@ -218,12 +244,12 @@ func (m CategoryListModel) View() string {
 	switch m.mode {
 	case CategoryListAdd:
 		s.WriteString("Enter new category:\n")
-		fmt.Fprintf(&s, "> %s_\n", m.inputValue)
-		s.WriteString("\nPress Enter to add, Esc to cancel\n")
+		fmt.Fprintf(&s, "> %s\n", renderInputCursor(m.inputValue, m.inputTail))
+		s.WriteString("\nEnter to add     ←→ Move cursor     Esc to cancel\n")
 	case CategoryListEdit:
 		s.WriteString("Edit category:\n")
-		fmt.Fprintf(&s, "> %s_\n", m.inputValue)
-		s.WriteString("\nPress Enter to save, Esc to cancel\n")
+		fmt.Fprintf(&s, "> %s\n", renderInputCursor(m.inputValue, m.inputTail))
+		s.WriteString("\nEnter to save     ←→ Move cursor     Esc to cancel\n")
 	case CategoryListDeleteConfirm:
 		s.WriteString("Confirm delete")
 		if m.cursor < len(m.categories) {

@@ -4,6 +4,7 @@ import (
 	"expensecat/internal/storage"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -128,6 +129,7 @@ type ExclusionListModel struct {
 	mode       int
 	editIndex  int
 	inputValue string
+	inputTail  int
 	errorMsg   string
 	successMsg string
 	quitting   bool
@@ -157,133 +159,148 @@ func (m ExclusionListModel) Init() tea.Cmd {
 }
 
 func (m ExclusionListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c":
-			m.quitting = true
-			return m, tea.Quit
-		case "esc":
-			switch m.mode {
-			case ExclusionListAdd, ExclusionListEdit:
-				m.inputValue = ""
-				m.mode = ExclusionListView
-				m.editIndex = -1
-			case ExclusionListDeleteConfirm:
-				m.mode = ExclusionListView
-			case ExclusionListView:
+	keyMsg, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+
+	if m.mode == ExclusionListAdd || m.mode == ExclusionListEdit {
+		return m.updateInput(keyMsg)
+	}
+
+	switch keyMsg.String() {
+	case "ctrl+c":
+		m.quitting = true
+		return m, tea.Quit
+	case "esc":
+		switch m.mode {
+		case ExclusionListDeleteConfirm:
+			m.mode = ExclusionListView
+		case ExclusionListView:
+			return m, func() tea.Msg {
+				return NavigationMsg{Destination: ScreenSettings}
+			}
+		}
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+	case "down", "j":
+		if m.cursor < len(m.patterns) {
+			m.cursor++
+		}
+	case "enter":
+		switch m.mode {
+		case ExclusionListView:
+			if m.cursor < len(m.patterns) {
+				m.mode = ExclusionListEdit
+				m.editIndex = m.cursor
+				m.inputValue = m.patterns[m.cursor]
+				m.inputTail = 0
+			} else if m.cursor == len(m.patterns) {
 				return m, func() tea.Msg {
 					return NavigationMsg{Destination: ScreenSettings}
 				}
 			}
-		case "up", "k":
-			if m.cursor > 0 {
-				m.cursor--
-			}
-		case "down", "j":
-			switch m.mode {
-			case ExclusionListView:
-				if m.cursor < len(m.patterns) {
-					m.cursor++
-				}
-			}
-		case "enter":
-			switch m.mode {
-			case ExclusionListView:
-				if m.cursor < len(m.patterns) {
-					m.mode = ExclusionListEdit
-					m.editIndex = m.cursor
-					m.inputValue = m.patterns[m.cursor]
-				} else if m.cursor == len(m.patterns) {
-					return m, func() tea.Msg {
-						return NavigationMsg{Destination: ScreenSettings}
-					}
-				}
-			case ExclusionListAdd:
-				if m.inputValue != "" {
-					err := m.store.AddExclusion(m.inputValue)
-					if err != nil {
-						m.errorMsg = err.Error()
-					} else {
-						m.successMsg = "Pattern added successfully"
-						m.loadPatterns()
-					}
-					m.inputValue = ""
-					m.mode = ExclusionListView
-				}
-			case ExclusionListEdit:
-				if m.inputValue != "" && m.editIndex >= 0 {
-					oldPattern := m.patterns[m.editIndex]
-					err := m.store.RemoveExclusion(oldPattern)
-					if err != nil {
-						m.errorMsg = err.Error()
-					} else {
-						err = m.store.AddExclusion(m.inputValue)
-						if err != nil {
-							m.errorMsg = err.Error()
-							m.store.AddExclusion(oldPattern)
-						} else {
-							m.successMsg = "Pattern updated successfully"
-							m.loadPatterns()
-						}
-					}
-					m.inputValue = ""
-					m.editIndex = -1
-					m.mode = ExclusionListView
-				}
-			case ExclusionListDeleteConfirm:
-				if m.cursor < len(m.patterns) {
-					m.removePattern(m.patterns[m.cursor])
-					m.loadPatterns()
-					m.cursor = 0
-					m.mode = ExclusionListView
-				} else {
-					m.mode = ExclusionListView
-				}
-			}
-		case "y":
-			if m.mode == ExclusionListDeleteConfirm && m.cursor < len(m.patterns) {
+		case ExclusionListDeleteConfirm:
+			if m.cursor < len(m.patterns) {
 				m.removePattern(m.patterns[m.cursor])
 				m.loadPatterns()
 				m.cursor = 0
 				m.mode = ExclusionListView
-			}
-		case "n":
-			if m.mode == ExclusionListDeleteConfirm {
+			} else {
 				m.mode = ExclusionListView
 			}
-		case "backspace":
-			if (m.mode == ExclusionListAdd || m.mode == ExclusionListEdit) && m.inputValue != "" {
-				m.inputValue = m.inputValue[:len(m.inputValue)-1]
-			}
-		case "left", "right":
-			// Ignore arrow keys in exclusion list input modes
-		case " ":
-			if (m.mode == ExclusionListAdd || m.mode == ExclusionListEdit) && msg.Type == tea.KeySpace {
-				m.inputValue += " "
-			}
-		default:
-			if (m.mode == ExclusionListAdd || m.mode == ExclusionListEdit) && msg.Type == tea.KeyRunes {
-				m.inputValue += msg.String()
-			}
-			if m.mode == ExclusionListView {
-				switch msg.String() {
-				case "a":
-					m.mode = ExclusionListAdd
-					m.inputValue = ""
-				case "e":
-					if m.cursor < len(m.patterns) {
-						m.mode = ExclusionListEdit
-						m.editIndex = m.cursor
-						m.inputValue = m.patterns[m.cursor]
-					}
-				case "x":
-					if m.cursor < len(m.patterns) {
-						m.mode = ExclusionListDeleteConfirm
-					}
+		}
+	case "y":
+		if m.mode == ExclusionListDeleteConfirm && m.cursor < len(m.patterns) {
+			m.removePattern(m.patterns[m.cursor])
+			m.loadPatterns()
+			m.cursor = 0
+			m.mode = ExclusionListView
+		}
+	case "n":
+		if m.mode == ExclusionListDeleteConfirm {
+			m.mode = ExclusionListView
+		}
+	default:
+		if m.mode == ExclusionListView {
+			switch keyMsg.String() {
+			case "a":
+				m.mode = ExclusionListAdd
+				m.inputValue = ""
+				m.inputTail = 0
+			case "e":
+				if m.cursor < len(m.patterns) {
+					m.mode = ExclusionListEdit
+					m.editIndex = m.cursor
+					m.inputValue = m.patterns[m.cursor]
+					m.inputTail = 0
+				}
+			case "x":
+				if m.cursor < len(m.patterns) {
+					m.mode = ExclusionListDeleteConfirm
 				}
 			}
 		}
+	}
+	return m, nil
+}
+
+func (m ExclusionListModel) updateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		m.quitting = true
+		return m, tea.Quit
+	case "esc":
+		m.inputValue = ""
+		m.inputTail = 0
+		m.mode = ExclusionListView
+		m.editIndex = -1
+		return m, nil
+	case "enter":
+		switch m.mode {
+		case ExclusionListAdd:
+			if m.inputValue != "" {
+				err := m.store.AddExclusion(m.inputValue)
+				if err != nil {
+					m.errorMsg = err.Error()
+				} else {
+					m.successMsg = "Pattern added successfully"
+					m.loadPatterns()
+				}
+				m.inputValue = ""
+				m.inputTail = 0
+				m.mode = ExclusionListView
+			}
+		case ExclusionListEdit:
+			if m.inputValue != "" && m.editIndex >= 0 {
+				oldPattern := m.patterns[m.editIndex]
+				err := m.store.RemoveExclusion(oldPattern)
+				if err != nil {
+					m.errorMsg = err.Error()
+				} else {
+					err = m.store.AddExclusion(m.inputValue)
+					if err != nil {
+						m.errorMsg = err.Error()
+						m.store.AddExclusion(oldPattern)
+					} else {
+						m.successMsg = "Pattern updated successfully"
+						m.loadPatterns()
+					}
+				}
+				m.inputValue = ""
+				m.inputTail = 0
+				m.editIndex = -1
+				m.mode = ExclusionListView
+			}
+		}
+		return m, nil
+	}
+
+	if value, tail, handled := applyTextEdit(msg, m.inputValue, m.inputTail); handled {
+		m.inputValue = value
+		m.inputTail = tail
 	}
 	return m, nil
 }
@@ -314,12 +331,12 @@ func (m ExclusionListModel) View() string {
 	switch m.mode {
 	case ExclusionListAdd:
 		s.WriteString("Enter new pattern:\n")
-		fmt.Fprintf(&s, "> %s_\n", m.inputValue)
-		s.WriteString("\nPress Enter to add, Esc to cancel\n")
+		fmt.Fprintf(&s, "> %s\n", renderInputCursor(m.inputValue, m.inputTail))
+		s.WriteString("\nEnter to add     ←→ Move cursor     Esc to cancel\n")
 	case ExclusionListEdit:
 		s.WriteString("Edit pattern:\n")
-		fmt.Fprintf(&s, "> %s_\n", m.inputValue)
-		s.WriteString("\nPress Enter to save, Esc to cancel\n")
+		fmt.Fprintf(&s, "> %s\n", renderInputCursor(m.inputValue, m.inputTail))
+		s.WriteString("\nEnter to save     ←→ Move cursor     Esc to cancel\n")
 	case ExclusionListDeleteConfirm:
 		s.WriteString("Confirm delete")
 		if m.cursor < len(m.patterns) {
@@ -391,89 +408,84 @@ func (m ImportPathModel) Init() tea.Cmd {
 }
 
 func (m ImportPathModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c":
-			m.quitting = true
-			return m, tea.Quit
-		case "esc":
-			switch m.mode {
-			case ImportPathEdit:
-				m.inputValue = ""
-				m.cursorPos = 0
-				m.mode = ImportPathMenu
-				m.cursor = 0
-			case ImportPathMenu:
-				return m, func() tea.Msg {
-					return NavigationMsg{Destination: ScreenSettings}
-				}
-			}
-		case "left":
-			if m.mode == ImportPathEdit && m.cursorPos > 0 {
-				m.cursorPos--
-			}
-		case "right":
-			if m.mode == ImportPathEdit && m.cursorPos < len(m.inputValue) {
-				m.cursorPos++
-			}
-		case "up", "k":
-			if m.cursor > 0 {
-				m.cursor--
-			}
-		case "down", "j":
-			if m.mode == ImportPathMenu {
-				if m.cursor < 1 {
-					m.cursor++
-				}
-			}
-		case "enter":
-			switch m.mode {
-			case ImportPathMenu:
-				switch m.cursor {
-				case 0:
-					m.mode = ImportPathEdit
-					m.inputValue = m.path
-					m.cursorPos = len(m.path)
-				case 1:
-					return m, func() tea.Msg {
-						return NavigationMsg{Destination: ScreenSettings}
-					}
-				}
-			case ImportPathEdit:
-				if m.inputValue != "" {
-					err := m.store.UpdateImportPath(m.inputValue)
-					if err != nil {
-						m.errorMsg = err.Error()
-					} else {
-						m.successMsg = "Path updated successfully"
-						m.loadPath()
-					}
-					m.inputValue = ""
-					m.cursorPos = 0
-					m.mode = ImportPathMenu
-					m.cursor = 0
-				}
-			}
-		case "backspace":
-			if m.mode == ImportPathEdit && m.inputValue != "" {
-				if m.cursorPos > 0 {
-					m.inputValue = m.inputValue[:m.cursorPos-1] + m.inputValue[m.cursorPos:]
-					m.cursorPos--
-				}
-			}
-		default:
-			if m.mode == ImportPathEdit {
-				key := msg.String()
-				if key == "left" || key == "right" || key == "up" || key == "down" || key == "ctrl+c" || key == "ctrl+u" || key == "ctrl+w" {
-					return m, nil
-				}
-				if len(key) == 1 {
-					m.inputValue = m.inputValue[:m.cursorPos] + key + m.inputValue[m.cursorPos:]
-					m.cursorPos++
-				}
+	keyMsg, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+
+	if m.mode == ImportPathEdit {
+		return m.updateEdit(keyMsg)
+	}
+
+	switch keyMsg.String() {
+	case "ctrl+c":
+		m.quitting = true
+		return m, tea.Quit
+	case "esc":
+		return m, func() tea.Msg {
+			return NavigationMsg{Destination: ScreenSettings}
+		}
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+	case "down", "j":
+		if m.cursor < 1 {
+			m.cursor++
+		}
+	case "enter":
+		switch m.cursor {
+		case 0:
+			m.mode = ImportPathEdit
+			m.inputValue = m.path
+			m.cursorPos = utf8.RuneCountInString(m.path)
+		case 1:
+			return m, func() tea.Msg {
+				return NavigationMsg{Destination: ScreenSettings}
 			}
 		}
+	}
+	return m, nil
+}
+
+func (m ImportPathModel) updateEdit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		m.quitting = true
+		return m, tea.Quit
+	case "esc":
+		m.inputValue = ""
+		m.cursorPos = 0
+		m.mode = ImportPathMenu
+		m.cursor = 0
+		return m, nil
+	case "enter":
+		if m.inputValue != "" {
+			err := m.store.UpdateImportPath(m.inputValue)
+			if err != nil {
+				m.errorMsg = err.Error()
+			} else {
+				m.successMsg = "Path updated successfully"
+				m.loadPath()
+			}
+			m.inputValue = ""
+			m.cursorPos = 0
+			m.mode = ImportPathMenu
+			m.cursor = 0
+		}
+		return m, nil
+	}
+
+	// The shared editor tracks the cursor from the end of the value, while this
+	// model has always exposed an absolute cursor position.
+	tail := utf8.RuneCountInString(m.inputValue) - m.cursorPos
+	if tail < 0 {
+		tail = 0
+	}
+	value, newTail, handled := applyTextEdit(msg, m.inputValue, tail)
+	if handled {
+		m.inputValue = value
+		m.cursorPos = utf8.RuneCountInString(value) - newTail
 	}
 	return m, nil
 }
@@ -494,9 +506,8 @@ func (m ImportPathModel) View() string {
 
 	if m.mode == ImportPathEdit {
 		s.WriteString("Enter new path:\n")
-		before := m.inputValue[:m.cursorPos]
-		after := m.inputValue[m.cursorPos:]
-		fmt.Fprintf(&s, "> %s|%s\n", before, after)
+		tail := utf8.RuneCountInString(m.inputValue) - m.cursorPos
+		fmt.Fprintf(&s, "> %s\n", renderInputCursor(m.inputValue, tail))
 		s.WriteString("\n←→ Move cursor  Enter to save, Esc to cancel\n")
 	} else {
 		fmt.Fprintf(&s, "Current path:\n\n  %s\n\n", m.path)

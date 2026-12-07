@@ -36,6 +36,7 @@ type RecurringListModel struct {
 	editing        storage.RecurringExpense
 	field          RecurringField
 	inputValue     string
+	inputTail      int
 	categoryCursor int
 	errorMsg       string
 	successMsg     string
@@ -75,60 +76,91 @@ func (m RecurringListModel) Init() tea.Cmd {
 }
 
 func (m RecurringListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c":
-			m.quitting = true
-			return m, tea.Quit
-		case "esc":
-			switch m.mode {
-			case RecurringAdd, RecurringEdit:
-				m.inputValue = ""
+	keyMsg, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+
+	if m.mode == RecurringAdd || m.mode == RecurringEdit {
+		return m.updateFormInput(keyMsg)
+	}
+
+	switch keyMsg.String() {
+	case "ctrl+c":
+		m.quitting = true
+		return m, tea.Quit
+	case "esc":
+		switch m.mode {
+		case RecurringDeleteConfirm:
+			m.mode = RecurringView
+		case RecurringView:
+			return m, func() tea.Msg {
+				return NavigationMsg{Destination: ScreenSettings}
+			}
+		}
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+	case "down", "j":
+		if m.cursor < len(m.payments)-1 {
+			m.cursor++
+		}
+	case "enter":
+		switch m.mode {
+		case RecurringView:
+			if m.cursor < len(m.payments) {
+				m.mode = RecurringEdit
+				m.editIndex = m.cursor
+				m.editing = m.payments[m.cursor]
+				m.editing.Normalize()
 				m.field = FieldName
-				m.mode = RecurringView
-				m.editIndex = -1
-				m.editing = storage.RecurringExpense{}
-			case RecurringDeleteConfirm:
-				m.mode = RecurringView
-			case RecurringView:
+				m.inputValue = m.editing.Name
+				m.inputTail = 0
+				m.setCategoryCursor()
+			} else if m.cursor == len(m.payments) {
 				return m, func() tea.Msg {
 					return NavigationMsg{Destination: ScreenSettings}
 				}
 			}
-		case "up", "k":
-			switch m.mode {
-			case RecurringView:
-				if m.cursor > 0 {
-					m.cursor--
-				}
-			case RecurringAdd, RecurringEdit:
-				if m.field == FieldCategory {
-					if m.categoryCursor > 0 {
-						m.categoryCursor--
-					}
-				} else if msg.Type == tea.KeyRunes {
-					m.inputValue += msg.String()
-				}
+		case RecurringDeleteConfirm:
+			if m.cursor < len(m.payments) {
+				m.removePayment(m.payments[m.cursor].ID)
+				m.loadPayments()
+				m.cursor = 0
+				m.mode = RecurringView
+			} else {
+				m.mode = RecurringView
 			}
-		case "down", "j":
-			switch m.mode {
-			case RecurringView:
-				if m.cursor < len(m.payments)-1 {
-					m.cursor++
+		}
+	case "y":
+		if m.mode == RecurringDeleteConfirm && m.cursor < len(m.payments) {
+			m.removePayment(m.payments[m.cursor].ID)
+			m.loadPayments()
+			m.cursor = 0
+			m.mode = RecurringView
+		}
+	case "n":
+		if m.mode == RecurringDeleteConfirm {
+			m.mode = RecurringView
+		}
+	default:
+		if m.mode == RecurringView {
+			switch keyMsg.String() {
+			case "a":
+				m.mode = RecurringAdd
+				m.editing = storage.RecurringExpense{
+					StartDate:   time.Now(),
+					Interval:    storage.IntervalMonthly,
+					Months:      storage.AllMonths(),
+					Enabled:     true,
+					Occurrences: 12,
 				}
-			case RecurringAdd, RecurringEdit:
-				if m.field == FieldCategory {
-					if m.categoryCursor < len(m.categories)-1 {
-						m.categoryCursor++
-					}
-				} else if msg.Type == tea.KeyRunes {
-					m.inputValue += msg.String()
-				}
-			}
-		case "enter":
-			switch m.mode {
-			case RecurringView:
+				m.inputValue = ""
+				m.inputTail = 0
+				m.field = FieldName
+				m.categoryCursor = 0
+			case "e":
 				if m.cursor < len(m.payments) {
 					m.mode = RecurringEdit
 					m.editIndex = m.cursor
@@ -136,86 +168,54 @@ func (m RecurringListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.editing.Normalize()
 					m.field = FieldName
 					m.inputValue = m.editing.Name
+					m.inputTail = 0
 					m.setCategoryCursor()
-				} else if m.cursor == len(m.payments) {
-					return m, func() tea.Msg {
-						return NavigationMsg{Destination: ScreenSettings}
-					}
 				}
-			case RecurringAdd, RecurringEdit:
-				m.handleFieldInput()
-			case RecurringDeleteConfirm:
+			case "x":
 				if m.cursor < len(m.payments) {
-					m.removePayment(m.payments[m.cursor].ID)
-					m.loadPayments()
-					m.cursor = 0
-					m.mode = RecurringView
-				} else {
-					m.mode = RecurringView
-				}
-			}
-		case "y":
-			if m.mode == RecurringDeleteConfirm && m.cursor < len(m.payments) {
-				m.removePayment(m.payments[m.cursor].ID)
-				m.loadPayments()
-				m.cursor = 0
-				m.mode = RecurringView
-			} else if (m.mode == RecurringAdd || m.mode == RecurringEdit) && m.field != FieldCategory {
-				m.inputValue += msg.String()
-			}
-		case "n":
-			if m.mode == RecurringDeleteConfirm {
-				m.mode = RecurringView
-			} else if (m.mode == RecurringAdd || m.mode == RecurringEdit) && m.field != FieldCategory {
-				m.inputValue += msg.String()
-			}
-		case " ":
-			if (m.mode == RecurringAdd || m.mode == RecurringEdit) && m.field != FieldCategory {
-				m.inputValue += " "
-			}
-		case "backspace":
-			if (m.mode == RecurringAdd || m.mode == RecurringEdit) && m.field != FieldCategory && m.inputValue != "" {
-				m.inputValue = m.inputValue[:len(m.inputValue)-1]
-			}
-		case "left", "right":
-			// Ignore arrow keys in all input modes
-		default:
-			switch m.mode {
-			case RecurringView:
-				switch msg.String() {
-				case "a":
-					m.mode = RecurringAdd
-					m.editing = storage.RecurringExpense{
-						StartDate:   time.Now(),
-						Interval:    storage.IntervalMonthly,
-						Months:      storage.AllMonths(),
-						Enabled:     true,
-						Occurrences: 12,
-					}
-					m.inputValue = ""
-					m.field = FieldName
-					m.categoryCursor = 0
-				case "e":
-					if m.cursor < len(m.payments) {
-						m.mode = RecurringEdit
-						m.editIndex = m.cursor
-						m.editing = m.payments[m.cursor]
-						m.editing.Normalize()
-						m.field = FieldName
-						m.inputValue = m.editing.Name
-						m.setCategoryCursor()
-					}
-				case "x":
-					if m.cursor < len(m.payments) {
-						m.mode = RecurringDeleteConfirm
-					}
-				}
-			case RecurringAdd, RecurringEdit:
-				if m.field != FieldCategory && (msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace) {
-					m.inputValue += msg.String()
+					m.mode = RecurringDeleteConfirm
 				}
 			}
 		}
+	}
+	return m, nil
+}
+
+func (m RecurringListModel) updateFormInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		m.quitting = true
+		return m, tea.Quit
+	case "esc":
+		m.inputValue = ""
+		m.inputTail = 0
+		m.field = FieldName
+		m.mode = RecurringView
+		m.editIndex = -1
+		m.editing = storage.RecurringExpense{}
+		return m, nil
+	case "enter":
+		m.handleFieldInput()
+		return m, nil
+	}
+
+	if m.field == FieldCategory {
+		switch msg.String() {
+		case "up", "k":
+			if m.categoryCursor > 0 {
+				m.categoryCursor--
+			}
+		case "down", "j":
+			if m.categoryCursor < len(m.categories)-1 {
+				m.categoryCursor++
+			}
+		}
+		return m, nil
+	}
+
+	if value, tail, handled := applyTextEdit(msg, m.inputValue, m.inputTail); handled {
+		m.inputValue = value
+		m.inputTail = tail
 	}
 	return m, nil
 }
@@ -237,6 +237,7 @@ func (m *RecurringListModel) handleFieldInput() {
 		if m.inputValue != "" {
 			m.field = FieldCategory
 			m.inputValue = ""
+			m.inputTail = 0
 		}
 	case FieldCategory:
 		if len(m.categories) == 0 {
@@ -251,6 +252,7 @@ func (m *RecurringListModel) handleFieldInput() {
 		} else {
 			m.inputValue = monthsToInput(m.editing.Months)
 		}
+		m.inputTail = 0
 	case FieldMonths:
 		months, err := parseMonthsInput(m.inputValue)
 		if err != nil {
@@ -261,6 +263,7 @@ func (m *RecurringListModel) handleFieldInput() {
 		m.editing.Interval = storage.IntervalMonthly
 		m.field = FieldEnabled
 		m.inputValue = ""
+		m.inputTail = 0
 	case FieldEnabled:
 		// A blank answer keeps the current state; anything else is read as y/n.
 		if value := strings.TrimSpace(strings.ToLower(m.inputValue)); value != "" {
@@ -298,6 +301,7 @@ func (m *RecurringListModel) savePayment() {
 	m.successMsg = successMsg
 	m.loadPayments()
 	m.inputValue = ""
+	m.inputTail = 0
 	m.field = FieldName
 	m.editIndex = -1
 	m.mode = RecurringView
@@ -455,7 +459,7 @@ func (m RecurringListModel) renderForm(s *strings.Builder, action string) {
 	fmt.Fprintf(s, "%s expense:\n\n", action)
 
 	if m.field == FieldName {
-		fmt.Fprintf(s, "> Name: %s_\n\n", m.inputValue)
+		fmt.Fprintf(s, "> Name: %s\n\n", renderInputCursor(m.inputValue, m.inputTail))
 	} else {
 		fmt.Fprintf(s, "  Name: %s\n", m.editing.Name)
 	}
@@ -475,18 +479,18 @@ func (m RecurringListModel) renderForm(s *strings.Builder, action string) {
 	}
 
 	if m.field == FieldMonths {
-		fmt.Fprintf(s, "\n> Months (1-12 or Jan-Dec, 'all'): %s_\n", m.inputValue)
+		fmt.Fprintf(s, "\n> Months (1-12 or Jan-Dec, 'all'): %s\n", renderInputCursor(m.inputValue, m.inputTail))
 	} else {
 		fmt.Fprintf(s, "\n  Months: %s\n", monthsLabel(m.editing.Months))
 	}
 
 	if m.field == FieldEnabled {
-		fmt.Fprintf(s, "\n> Enabled (y/n, currently %s): %s_\n", yesNo(m.editing.Enabled), m.inputValue)
+		fmt.Fprintf(s, "\n> Enabled (y/n, currently %s): %s\n", yesNo(m.editing.Enabled), renderInputCursor(m.inputValue, m.inputTail))
 	} else {
 		fmt.Fprintf(s, "\n  Enabled: %s\n", yesNo(m.editing.Enabled))
 	}
 
-	s.WriteString("\nEnter Continue     Esc Cancel\n")
+	s.WriteString("\nEnter Continue     ←→ Move cursor     Esc Cancel\n")
 }
 
 func (m RecurringListModel) renderList(s *strings.Builder) {

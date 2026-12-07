@@ -48,6 +48,10 @@ go build -o bin/expensecat
 | **Settings** | Configure application settings |
 | **Quit** | Exit the application |
 
+### Text Input
+
+Every text field supports clipboard paste. Use **←→** to move the cursor within the text, **Home**/**End** to jump to either end, and **Backspace**/**Delete** to edit. Pasted text is inserted exactly as copied, including multi-character clipboard contents.
+
 ### Manage Expenses
 
 Use **←→** to move between pages, **Home** to jump to the first expense, **End** to jump to the last expense, **↑↓** to move the cursor, **/** to search, **c** to filter by category, and **d** to filter by date range.
