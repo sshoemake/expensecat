@@ -33,6 +33,7 @@ const (
 	MenuExpenseList
 	MenuReport
 	MenuRecurringStatus
+	MenuCategorize
 	MenuSettings
 	MenuQuit
 )
@@ -52,6 +53,7 @@ func NewMainMenuModel() MainMenuModel {
 			"Manage Expenses",
 			"View Monthly Totals",
 			"View Recurring Expenses",
+			"Categorize Expenses",
 			"Settings",
 			"Quit",
 		},
@@ -102,6 +104,11 @@ func (m MainMenuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor == MenuRecurringStatus {
 				return m, func() tea.Msg {
 					return NavigationMsg{Destination: ScreenRecurringStatus}
+				}
+			}
+			if m.cursor == MenuCategorize {
+				return m, func() tea.Msg {
+					return NavigationMsg{Destination: ScreenCategorize}
 				}
 			}
 			if m.cursor == MenuSettings {

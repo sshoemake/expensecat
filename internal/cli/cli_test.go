@@ -103,8 +103,8 @@ func (m *mockStoreForCLI) GetExpensesByMonthGroupedByCategory(year, month int) (
 func TestMainMenuModel_Initialization(t *testing.T) {
 	model := NewMainMenuModel()
 
-	if len(model.choices) != 6 {
-		t.Errorf("Expected 6 choices, got %d", len(model.choices))
+	if len(model.choices) != 7 {
+		t.Errorf("Expected 7 choices, got %d", len(model.choices))
 	}
 	if model.cursor != 0 {
 		t.Errorf("Expected cursor to be 0, got %d", model.cursor)
@@ -121,8 +121,11 @@ func TestMainMenuModel_Initialization(t *testing.T) {
 	if model.choices[3] != "View Recurring Expenses" {
 		t.Errorf("Expected fourth choice to be 'View Recurring Expenses', got %s", model.choices[3])
 	}
-	if model.choices[4] != "Settings" {
-		t.Errorf("Expected fifth choice to be 'Settings', got %s", model.choices[4])
+	if model.choices[4] != "Categorize Expenses" {
+		t.Errorf("Expected fifth choice to be 'Categorize Expenses', got %s", model.choices[4])
+	}
+	if model.choices[5] != "Settings" {
+		t.Errorf("Expected sixth choice to be 'Settings', got %s", model.choices[5])
 	}
 }
 
@@ -199,6 +202,9 @@ func TestNavigationConstants(t *testing.T) {
 	if ScreenExpenseList != 7 {
 		t.Errorf("Expected ScreenExpenseList to be 7, got %d", ScreenExpenseList)
 	}
+	if ScreenCategorize != 10 {
+		t.Errorf("Expected ScreenCategorize to be 10, got %d", ScreenCategorize)
+	}
 }
 
 func TestMainMenuModel_Navigation(t *testing.T) {
@@ -237,12 +243,12 @@ func TestMainMenuModel_Navigation(t *testing.T) {
 
 func TestMainMenuModel_AtBottom(t *testing.T) {
 	model := NewMainMenuModel()
-	model.cursor = 5
+	model.cursor = 6
 
 	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyDown})
 	model = newModel.(MainMenuModel)
-	if model.cursor != 5 {
-		t.Errorf("At bottom, cursor should stay at 5, got %d", model.cursor)
+	if model.cursor != 6 {
+		t.Errorf("At bottom, cursor should stay at 6, got %d", model.cursor)
 	}
 }
 
@@ -415,7 +421,7 @@ func TestMainMenuModel_EnterOnReport(t *testing.T) {
 
 func TestMainMenuModel_EnterOnQuit(t *testing.T) {
 	model := NewMainMenuModel()
-	model.cursor = 5
+	model.cursor = 6
 	newModel, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	newMainMenu := newModel.(MainMenuModel)
 	if cmd == nil {
