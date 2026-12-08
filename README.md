@@ -15,6 +15,7 @@ ExpenseCat is a command-line expense tracker with a terminal user interface (TUI
 - Import expenses from CSV files
 - Browse, search, and manage expenses
 - View monthly spending totals by category
+- **Categorize uncategorized expenses** - Suggest categories from recurring payments and similar expenses, with a manual group workflow
 - **Recurring expense management** - Add, edit, and delete recurring payment schedules
 - **Recurring expense status tracking** - Check if recurring payments have been made each month
 - JSON file-based storage
@@ -45,6 +46,7 @@ go build -o bin/expensecat
 | **Manage Expenses** | Browse, search, edit, and delete expenses (←→ to page, Home/End to jump) |
 | **View Monthly Totals** | View spending reports by month and category (←→ to navigate months) |
 | **View Recurring Expenses** | Check recurring payment status and drill into a payee's full expense history |
+| **Categorize Expenses** | Suggest and assign categories for uncategorized expenses |
 | **Settings** | Configure application settings |
 | **Quit** | Exit the application |
 
@@ -68,6 +70,16 @@ From the main menu, select "View Recurring Expenses" to see the recurring paymen
 - Press **Esc** to return to the main menu from the monthly status, or back to the monthly status from a payee's expense list
 
 Payee matching uses a case-insensitive substring match, so a recurring payment named "Netflix" also finds expenses such as "Netflix Subscription".
+
+### Categorize Expenses
+
+From the main menu, select "Categorize Expenses" to review and assign categories for expenses stored as **Uncategorized**. The tool proposes changes using two automatic checks, then lets you work through the remaining groups manually.
+
+- **Recurring match** - If an uncategorized expense name contains a recurring expense name (case-insensitive), the recurring record's category is suggested. Ambiguous matches that point to different categories are skipped.
+- **Like-expense match** - If an expense with the exact same name (case-insensitive) is already categorized, and all matching records agree on a single category, that category is suggested.
+- **Manual groups** - Remaining uncategorized expenses are grouped by name, ordered by record count (most first). Selecting a group lets you assign one category to every record in it.
+
+Use **a** to apply all automatic suggestions (you will be asked to confirm), **m** to open the manual groups, **r** to rescan, and **esc** to return to the main menu. Applying a suggestion only changes the category field.
 
 ### Settings
 
@@ -138,7 +150,7 @@ go fmt ./...
 
 ## Future Features
 
-- **Auto-determine Categories** - Automatically categorize expenses based on transaction patterns
+- [x] **Auto-determine Categories** - Categorize uncategorized expenses from recurring payments and like-named expenses, with manual group assignment (✓ Done)
 - [x] **Re-occurring Expenses cross-check** - List and report monthly expenses and if they have been paid or not (✓ Done)
 - [x] **Modify Categories** - Add, edit, or remove expense categories (✓ Done)
 - [x] **Modify Expenses** - Edit or delete imported expenses (✓ Done)

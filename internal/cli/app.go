@@ -24,6 +24,7 @@ type AppModel struct {
 	expenseListModel     ExpenseListModel
 	recurringModel       RecurringListModel
 	recurringStatusModel RecurringStatusModel
+	categorizeModel      CategorizeModel
 }
 
 func NewAppModel(store storage.Storage) AppModel {
@@ -41,6 +42,7 @@ func NewAppModel(store storage.Storage) AppModel {
 		expenseListModel:     NewExpenseListModel(store),
 		recurringModel:       NewRecurringListModel(store),
 		recurringStatusModel: NewRecurringStatusModel(store),
+		categorizeModel:      NewCategorizeModel(store),
 	}
 }
 
@@ -95,6 +97,8 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				m.recurringStatusModel = NewRecurringStatusModel(m.store)
 			}
+		case ScreenCategorize:
+			m.categorizeModel = NewCategorizeModel(m.store)
 		}
 		return m, nil
 
@@ -179,6 +183,14 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 			return m, cmd
+
+		case ScreenCategorize:
+			newModel, cmd := m.categorizeModel.Update(msg)
+			m.categorizeModel = newModel.(CategorizeModel)
+			if m.categorizeModel.IsQuitting() {
+				return m, tea.Quit
+			}
+			return m, cmd
 		}
 		return m, nil
 	}
@@ -211,6 +223,9 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ScreenRecurringStatus:
 		newModel, _ := m.recurringStatusModel.Update(msg)
 		m.recurringStatusModel = newModel.(RecurringStatusModel)
+	case ScreenCategorize:
+		newModel, _ := m.categorizeModel.Update(msg)
+		m.categorizeModel = newModel.(CategorizeModel)
 	}
 
 	return m, nil
@@ -238,6 +253,8 @@ func (m AppModel) View() string {
 		return m.recurringModel.View()
 	case ScreenRecurringStatus:
 		return m.recurringStatusModel.View()
+	case ScreenCategorize:
+		return m.categorizeModel.View()
 	default:
 		return "Unknown screen\n"
 	}

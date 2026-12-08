@@ -16,4 +16,5 @@ const (
 	ScreenExpenseList
 	ScreenRecurringList
 	ScreenRecurringStatus
+	ScreenCategorize
 )
