@@ -2859,7 +2859,7 @@ func TestNewExpenseListModelForPayee_FiltersAcrossMonths(t *testing.T) {
 	if len(model.filteredExpenses) != 2 {
 		t.Fatalf("Expected 2 matching expenses, got %d", len(model.filteredExpenses))
 	}
-	if model.filteredExpenses[0].ID != "exp-1" || model.filteredExpenses[1].ID != "exp-2" {
+	if model.filteredExpenses[0].ID != "exp-2" || model.filteredExpenses[1].ID != "exp-1" {
 		t.Errorf("Unexpected filtered expenses: %+v", model.filteredExpenses)
 	}
 	if model.searchQuery != "netflix" {
@@ -3869,6 +3869,50 @@ func TestExpenseListModel_View_BrowseMode_WithSuccess(t *testing.T) {
 	view := model.View()
 	if !strings.Contains(view, "Updated successfully") {
 		t.Error("View should contain success message")
+	}
+}
+
+func TestExpenseListModel_SortedByDateDescending(t *testing.T) {
+	store := &mockStoreWithExpenses{
+		expenses: []storage.Expense{
+			{ID: "oldest", Name: "Oldest", Amount: 10.00, Category: "Food", Date: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
+			{ID: "newest", Name: "Newest", Amount: 20.00, Category: "Food", Date: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)},
+			{ID: "tie-a", Name: "Same Day A", Amount: 30.00, Category: "Transport", Date: time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)},
+			{ID: "middle", Name: "Middle", Amount: 40.00, Category: "Food", Date: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)},
+			{ID: "tie-b", Name: "Same Day B", Amount: 50.00, Category: "Transport", Date: time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)},
+		},
+		categories: []string{"Food", "Transport"},
+	}
+	model := NewExpenseListModel(store)
+
+	want := []string{"newest", "tie-a", "tie-b", "middle", "oldest"}
+	if len(model.filteredExpenses) != len(want) {
+		t.Fatalf("filteredExpenses length = %d, want %d", len(model.filteredExpenses), len(want))
+	}
+	for i, id := range want {
+		if model.filteredExpenses[i].ID != id {
+			t.Errorf("filteredExpenses[%d].ID = %q, want %q", i, model.filteredExpenses[i].ID, id)
+		}
+	}
+
+	view := model.View()
+	newestIdx := strings.Index(view, "Newest")
+	middleIdx := strings.Index(view, "Middle")
+	oldestIdx := strings.Index(view, "Oldest")
+	if newestIdx < 0 || middleIdx < 0 || oldestIdx < 0 || newestIdx >= middleIdx || middleIdx >= oldestIdx {
+		t.Errorf("Manage Expenses view is not in descending date order:\n%s", view)
+	}
+
+	model.categoryFilter = "Food"
+	model.applyFilters()
+	wantFood := []string{"newest", "middle", "oldest"}
+	if len(model.filteredExpenses) != len(wantFood) {
+		t.Fatalf("filteredExpenses length = %d, want %d", len(model.filteredExpenses), len(wantFood))
+	}
+	for i, id := range wantFood {
+		if model.filteredExpenses[i].ID != id {
+			t.Errorf("filteredExpenses[%d].ID = %q, want %q", i, model.filteredExpenses[i].ID, id)
+		}
 	}
 }
 
