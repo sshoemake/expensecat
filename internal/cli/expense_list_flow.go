@@ -3,6 +3,7 @@ package cli
 import (
 	"expensecat/internal/storage"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,6 +116,11 @@ func (m *ExpenseListModel) applyFilters() {
 
 		m.filteredExpenses = append(m.filteredExpenses, exp)
 	}
+
+	// Show the most recent expenses first while preserving the stored order for ties.
+	slices.SortStableFunc(m.filteredExpenses, func(a, b storage.Expense) int {
+		return b.Date.Compare(a.Date)
+	})
 
 	if m.page*m.expensesPerPage() >= len(m.filteredExpenses) {
 		m.page = 0
